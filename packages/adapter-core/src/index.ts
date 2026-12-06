@@ -39,6 +39,8 @@ export interface MediaItem {
   width?: number
   height?: number
   durationSec?: number
+  /** Direct child count, folders only. */
+  children?: number
   /** Signed URLs filled by the API layer. */
   thumbUrl?: string | null
   posterUrl?: string | null

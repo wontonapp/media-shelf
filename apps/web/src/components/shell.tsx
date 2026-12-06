@@ -1,13 +1,15 @@
+import { useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
-import { Film, FolderOpen, Images, LogOut, Music, Moon, Sun, SunMoon } from 'lucide-react'
-import { useCallback } from 'react'
 
 import { ApiError, logout } from '../lib/api'
-import { ErrorBox, LoadingBlock } from './feedback'
-import { useShellTheme, useTheme } from '../lib/theme'
+import { useShellTheme } from '../lib/theme'
 import { useSource } from '../lib/source'
 import { useZing } from '../lib/zing'
 import { MiniPlayer } from '../player/mini-player'
+import { Dialog } from './dialog'
+import { ErrorBox, LoadingBlock } from './feedback'
+import { FolderOpen, HardDrive, Images, LogOut, Music, Film, X } from './icons'
+import { ThemeMenu } from './theme-menu'
 
 const TABS = [
   { to: '/photos', label: '相册', icon: Images },
@@ -25,91 +27,87 @@ const TITLES: Record<string, string> = {
 
 export function Shell() {
   const { pathname } = useLocation()
-  const { mode, dark, setMode } = useTheme()
   const onShellTheme = useShellTheme()
   useZing(onShellTheme)
   const { config, source, sources, select, unauthorized, loading, error, reload } = useSource()
+  const [picker, setPicker] = useState(false)
 
-  const cycleTheme = useCallback(() => {
-    setMode(mode === 'system' ? (dark ? 'light' : 'dark') : mode === 'dark' ? 'light' : 'system')
-  }, [mode, dark, setMode])
-
+  const detail = /^\/video\/[^/]+$/.test(pathname)
   const title = TITLES[Object.keys(TITLES).find((p) => pathname.startsWith(p)) ?? '/photos'] ?? '架子'
-  const ThemeIcon = mode === 'system' ? SunMoon : dark ? Moon : Sun
 
   return (
-    <div className="min-h-full md:pl-[232px]">
-      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[232px] flex-col border-r border-border bg-[var(--muted)]/60 px-3 py-5 md:flex">
-        <div className="px-3 pb-6">
+    <div className={`min-h-full ${detail ? '' : 'md:pl-[232px]'}`}>
+      {!detail && (
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-[232px] flex-col border-r border-border bg-sidebar px-3 py-5 md:flex">
+        <NavLink to="/photos" className="flex items-center gap-2.5 px-3 pb-6">
+          <img src="/icon.svg" alt="" className="size-7 rounded-md" />
           <span className="text-lg font-semibold tracking-tight">架子</span>
-          <p className="mt-0.5 text-xs text-muted-foreground">相册、文件、音乐、影视</p>
-        </div>
+        </NavLink>
         <nav className="flex flex-col gap-1">
           {TABS.map((tab) => (
             <NavLink
               key={tab.to}
               to={tab.to}
               className={({ isActive }) =>
-                `flex min-h-11 items-center gap-3 rounded-md px-3 text-sm transition-colors ${
-                  isActive ? 'bg-card font-medium shadow-sm' : 'text-muted-foreground hover:bg-card/70 hover:text-foreground'
+                `relative flex min-h-11 items-center gap-3 rounded-md px-3 text-sm transition-colors ${
+                  isActive ? 'nav-active' : 'text-sidebar-muted hover:bg-sidebar-accent/60 hover:text-sidebar-foreground'
                 }`
               }
             >
-              <tab.icon className="size-[18px]" aria-hidden /> {tab.label}
+              <tab.icon className="size-5" aria-hidden /> {tab.label}
             </NavLink>
           ))}
         </nav>
-        <div className="mt-auto flex flex-col gap-2 px-1">
-          {sources.length > 1 && (
-            <label className="block text-xs text-muted-foreground">
-              来源
-              <select
-                className="field mt-1 h-9 py-1 text-sm"
-                value={source?.id ?? ''}
-                onChange={(event) => select(event.target.value)}
+
+        <div className="mt-auto border-t border-sidebar-border pt-3">
+          <p className="px-3 pb-1.5 text-xs text-sidebar-muted">来源</p>
+          <div className="flex flex-col">
+            {sources.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => select(item.id)}
+                aria-pressed={item.id === source?.id}
+                className={`flex min-h-9 items-center gap-2 rounded-md px-3 text-left text-sm ${
+                  item.id === source?.id ? 'bg-sidebar-accent font-medium' : 'text-sidebar-muted hover:bg-sidebar-accent/60'
+                }`}
               >
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label} {s.health.ok ? '' : '（没连上）'}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+                <span
+                  className={`size-1.5 shrink-0 rounded-full ${item.health.ok ? 'bg-[var(--ok)]' : 'bg-[var(--destructive)]'}`}
+                  aria-hidden
+                />
+                <span className="truncate">{item.label}</span>
+              </button>
+            ))}
+          </div>
           {config?.authMode === 'token' && (
-            <button type="button" className="btn btn-ghost justify-start text-sm" onClick={() => void logout().then(() => location.reload())}>
+            <button
+              type="button"
+              className="mt-1 flex min-h-9 w-full items-center gap-2 rounded-md px-3 text-sm text-sidebar-muted hover:bg-sidebar-accent/60"
+              onClick={() => void logout().then(() => location.reload())}
+            >
               <LogOut className="size-4" aria-hidden /> 退出
             </button>
           )}
         </div>
       </aside>
+      )}
 
-      <header className="sticky top-0 z-10 flex h-14 items-center gap-2 border-b border-border bg-background/85 px-3 backdrop-blur md:h-16 md:px-6">
-        <h1 className="mr-auto text-base font-semibold md:text-lg">{title}</h1>
-        {sources.length > 1 && (
-          <select
-            aria-label="来源"
-            className="h-9 max-w-[7.5rem] rounded-md border border-border bg-transparent px-2 text-sm md:hidden"
-            value={source?.id ?? ''}
-            onChange={(event) => select(event.target.value)}
+      {!detail && (
+        <header className="sticky top-0 z-10 flex h-14 items-center gap-1 border-b border-border bg-background/85 px-3 backdrop-blur md:h-16 md:px-6">
+          <h1 className="mr-auto text-base font-semibold md:text-lg">{title}</h1>
+          <button
+            type="button"
+            className="chip h-9 max-w-[8.5rem] md:hidden"
+            onClick={() => setPicker(true)}
+            aria-label="切换来源"
           >
-            {sources.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        )}
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={cycleTheme}
-          aria-label={mode === 'system' ? '跟随系统配色' : dark ? '暗色' : '亮色'}
-          title={mode === 'system' ? '跟随系统配色' : dark ? '暗色' : '亮色'}
-        >
-          <ThemeIcon className="size-[18px]" />
-        </button>
-      </header>
+            <HardDrive className="size-4" />
+            <span className="truncate">{source?.label ?? '来源'}</span>
+          </button>
+          <ThemeMenu />
+        </header>
+      )}
 
       {unauthorized ? (
         <div className="mx-auto max-w-sm px-6 py-20 text-center">
@@ -124,9 +122,9 @@ export function Shell() {
       ) : error && !config ? (
         <ErrorBox error={new ApiError(0, 'config', error)} onRetry={() => void reload()} />
       ) : (
-        <main className="mx-auto w-full max-w-6xl pb-28 md:pb-24">
-          {source && !source.health.ok && (
-            <div className="mx-2 mt-2 flex items-center gap-3 rounded-md border border-[var(--warn)]/40 bg-[var(--seal-soft)] px-3 py-2 text-sm md:mx-6">
+        <main className={`mx-auto w-full max-w-6xl ${detail ? 'pb-6' : 'pb-28 md:pb-24'}`}>
+          {source && !source.health.ok && !detail && (
+            <div className="mx-2 mt-2 flex items-center gap-3 rounded-md bg-[var(--seal-soft)] px-3 py-2 text-sm md:mx-6">
               <span className="min-w-0 flex-1">
                 来源「{source.label}」没连上{source.health.message ? `：${source.health.message}` : ''}
               </span>
@@ -141,22 +139,54 @@ export function Shell() {
 
       <MiniPlayer />
 
-      <nav className="fixed inset-x-0 bottom-0 z-20 flex h-[56px] items-stretch border-t border-border bg-[var(--tabbar)] backdrop-blur safe-bottom md:hidden">
-        {TABS.map((tab) => (
-          <NavLink
-            key={tab.to}
-            to={tab.to}
-            className={({ isActive }) =>
-              `flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${
-                isActive ? 'text-foreground' : 'text-muted-foreground'
-              }`
-            }
-          >
-            <tab.icon className="size-[21px]" aria-hidden />
-            {tab.label}
-          </NavLink>
-        ))}
-      </nav>
+      {!detail && (
+        <nav className="fixed inset-x-0 bottom-0 z-20 flex h-[56px] items-stretch border-t border-border bg-[var(--tabbar)] backdrop-blur safe-bottom md:hidden">
+          {TABS.map((tab) => (
+            <NavLink
+              key={tab.to}
+              to={tab.to}
+              className={({ isActive }) =>
+                `flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${
+                  isActive ? 'text-seal' : 'text-muted-foreground'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <span className={`flex size-9 items-center justify-center rounded-full ${isActive ? 'bg-seal-soft' : ''}`}>
+                    <tab.icon className={`size-[21px] ${isActive ? '' : 'opacity-80'}`} aria-hidden />
+                  </span>
+                  <span className={isActive ? 'font-medium' : ''}>{tab.label}</span>
+                </>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+
+      <Dialog open={picker} onClose={() => setPicker(false)} title="从哪里看">
+        <div className="flex flex-col gap-1">
+          {sources.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="flex min-h-11 items-center gap-2.5 rounded-md px-3 text-left hover:bg-accent"
+              onClick={() => {
+                select(item.id)
+                setPicker(false)
+              }}
+            >
+              <HardDrive className="size-5" />
+              <span className="flex-1">{item.label}</span>
+              {item.id === source?.id && <span className="text-xs text-seal">当前</span>}
+            </button>
+          ))}
+        </div>
+        <p className="mt-3 px-3 text-xs text-muted-foreground">每个来源是这台机器上挂着的一块地方，换一个就换一处文件。</p>
+        <button type="button" className="icon-btn mx-auto mt-2 size-9" onClick={() => setPicker(false)} aria-label="关闭">
+          <X className="size-4" />
+        </button>
+      </Dialog>
     </div>
   )
 }

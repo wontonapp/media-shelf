@@ -11,7 +11,8 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatDuration(seconds?: number): string {
-  if (!seconds || !Number.isFinite(seconds)) return ''
+  if (seconds === undefined || !Number.isFinite(seconds)) return ''
+  if (seconds < 1) return '0:00'
   const total = Math.round(seconds)
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)

@@ -29,6 +29,7 @@ import {
 } from '@media-shelf/adapter-core'
 
 const SUB_EXT: Record<string, true> = { '.srt': true, '.vtt': true }
+const LANG_LABEL: Record<string, string> = { zh: '简体中文', 'zh-cn': '简体中文', 'zh-tw': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' }
 const IMAGE_LIMIT = 40 * 1024 * 1024
 const MAX_WALK = 20_000
 
@@ -181,9 +182,10 @@ export class LocalFsAdapter implements MediaSourceAdapter {
       .slice(0, 12)
       .map((name) => {
         const tail = name.slice(stem.length + 1)
+        const lang = tail.includes('.') ? tail.split('.').at(-2)! : 'und'
         return {
-          label: tail,
-          lang: tail.includes('.') ? tail.split('.').at(-2)! : 'und',
+          label: LANG_LABEL[lang] ?? tail,
+          lang,
           name,
           id: this.relOf(join(dirAbs, name)),
         }
@@ -293,6 +295,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     const isDir = s.isDirectory()
     const mime = isDir ? 'inode/directory' : mimeOf(name)
     const meta = s.isFile() ? await this.metadata(abs, mime) : {}
+    const children = isDir ? (await readdir(abs).catch(() => [])).filter((n) => !n.startsWith('.shelf-')).length : undefined
     const item: MediaItem = {
       id: rel,
       sourceId: this.id,
@@ -304,6 +307,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
       bytes: s.size,
       createdAt: s.birthtimeMs,
       updatedAt: s.mtimeMs,
+      ...(children === undefined ? {} : { children }),
       ...meta,
     }
     if (item.kind === 'image') item.thumbUrl = this.urls.thumb(this.id, rel, 'md', `${s.size}-${s.mtimeMs}`)

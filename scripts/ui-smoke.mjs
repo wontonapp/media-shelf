@@ -20,7 +20,7 @@ if (TOKEN) {
 }
 
 await page.goto(`${BASE}/files`)
-await page.getByRole('button', { name: '新建文件夹' }).click()
+await page.getByRole('button', { name: '新建' }).click()
 const folder = `冒烟${Date.now() % 10000}`
 await page.fill('#prompt-input', folder)
 await page.getByRole('button', { name: '建一个' }).click()
@@ -30,19 +30,24 @@ await page.getByText(folder).click()
 await page.waitForURL(/\/files\/.+/)
 await writeFileSync('/tmp/smoke-note.txt', 'hello shelf')
 await page.locator('input[type=file]').setInputFiles('/tmp/smoke-note.txt')
-await page.getByRole('button', { name: /^smoke-note\.txt / }).waitFor({ timeout: 15000 })
+await page.getByRole('button', { name: /^smoke-note\.txt$/ }).waitFor({ timeout: 15000 })
 
 await page.locator('div.absolute.inset-x-0').filter({ hasText: 'smoke-note.txt' }).getByRole('button', { name: '更多操作' }).click()
 await page.getByRole('button', { name: '重命名' }).click()
 await page.fill('#prompt-input', 'renamed.txt')
 await page.getByRole('button', { name: '确定' }).click()
-await page.getByRole('button', { name: /^renamed\.txt / }).waitFor()
+await page.getByRole('button', { name: /^renamed\.txt$/ }).waitFor()
 
 await page.locator('div.absolute.inset-x-0').filter({ hasText: 'renamed.txt' }).getByRole('button', { name: '更多操作' }).click()
 await page.getByRole('button', { name: '删除' }).click()
 await page.getByRole('dialog').getByRole('button', { name: '删除' }).click()
 await page.getByRole('dialog').waitFor({ state: 'detached' })
-if ((await page.getByRole('button', { name: /^renamed\.txt / }).count()) !== 0) problems.push('删除后行还在')
+const rowGone = await page
+  .getByRole('button', { name: /^renamed\.txt$/ })
+  .waitFor({ state: 'detached', timeout: 5000 })
+  .then(() => true)
+  .catch(() => false)
+if (!rowGone) problems.push('删除后行还在')
 
 await page.goto(`${BASE}/photos`)
 await page.locator('main button[aria-label$=".jpg"]').first().click()

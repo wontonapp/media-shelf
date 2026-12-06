@@ -1,29 +1,33 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
+
+import { ConfirmDialog, Dialog, PromptDialog } from '../components/dialog'
+import { EmptyState, ErrorBox, RowsSkeleton, Sentinel, UploadBar } from '../components/feedback'
+import { FilePreview } from '../components/file-preview'
 import {
   ChevronRight,
   Download,
   FolderPlus,
+  Grid,
   Home,
+  List,
   MoreHorizontal,
   Pencil,
   Search,
-  Trash2,
+  Trash,
   Upload,
   X,
-} from 'lucide-react'
-import type { MediaItem } from '@media-shelf/adapter-core'
-
-import { ConfirmDialog, Dialog, PromptDialog } from '../components/dialog'
-import { EmptyState, ErrorBox, LoadingBlock, Sentinel, Spinner } from '../components/feedback'
+} from '../components/icons'
 import { FileIcon } from '../components/media'
-import { FilePreview } from '../components/file-preview'
 import { mkdir, remove, rename, upload } from '../lib/api'
 import { formatBytes } from '../lib/format'
 import { useListing } from '../lib/use-listing'
 import { useSource } from '../lib/source'
 import { useToast } from '../lib/toast'
+import type { MediaItem } from '@media-shelf/adapter-core'
+
+type Layout = 'list' | 'grid'
 
 function decodePath(splat: string | undefined): string {
   if (!splat) return '/'
@@ -46,11 +50,11 @@ export function FilesView() {
   const toast = useToast()
   const caps = source?.capabilities
   const [query, setQuery] = useState('')
-  const [searching, setSearching] = useState(false)
+  const [layout, setLayout] = useState<Layout>(() => (localStorage.getItem('shelf.layout') === 'grid' ? 'grid' : 'list'))
   const listing = useListing(sourceId, { parentId: path, sortBy: 'name', sortOrder: 'asc', limit: 200 })
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const [uploading, setUploading] = useState<number | null>(null)
+  const [progress, setProgress] = useState<{ name: string; value: number } | null>(null)
   const [preview, setPreview] = useState<MediaItem | null>(null)
   const [menu, setMenu] = useState<MediaItem | null>(null)
   const [renaming, setRenaming] = useState<MediaItem | null>(null)
@@ -70,40 +74,63 @@ export function FilesView() {
   }, [listing.items, query])
 
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: layout === 'list' ? items.length : 0,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 58,
+    estimateSize: () => 56,
     overscan: 12,
   })
 
   const crumbs = useMemo(() => {
     let acc = ''
-    return path.split('/').filter(Boolean).map((part) => {
-      acc += '/' + part
-      return { label: part, to: `/files/${encodePath(acc)}` }
-    })
+    return path
+      .split('/')
+      .filter(Boolean)
+      .map((part) => {
+        acc += '/' + part
+        return { label: part, to: `/files/${encodePath(acc)}` }
+      })
   }, [path])
+
+  const setLayoutAndStore = (next: Layout) => {
+    localStorage.setItem('shelf.layout', next)
+    setLayout(next)
+  }
 
   const doUpload = useCallback(
     async (files: FileList | File[]) => {
       for (const file of Array.from(files)) {
-        setUploading((n) => (n ?? 0) + 1)
+        setProgress({ name: file.name, value: 0 })
         try {
-          await upload(sourceId, path === '/' ? null : path, file)
+          await upload(sourceId, path === '/' ? null : path, file, (value) => setProgress({ name: file.name, value }))
           toast(`已上传 ${file.name}`)
         } catch (err) {
           toast((err as Error).message, 'error')
-        } finally {
-          setUploading((n) => Math.max((n ?? 1) - 1, 0))
         }
       }
+      setProgress(null)
       listing.retry()
     },
     [listing, path, sourceId, toast],
   )
 
-  if (!sourceId) return <LoadingBlock label="正在连接来源" />
+  if (!sourceId) return <RowsSkeleton />
   if (listing.error && !listing.items.length) return <ErrorBox error={listing.error} onRetry={listing.retry} />
+
+  const row = (item: MediaItem) => (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <FileIcon item={item} className="size-5 shrink-0" />
+      <span className="min-w-0 flex-1 truncate text-[15px]">{item.name}</span>
+      <span className="hidden w-20 shrink-0 text-right text-xs text-muted-foreground tabular md:block">
+        {item.kind === 'folder' ? (item.children === undefined ? '' : `${item.children} 项`) : ''}
+      </span>
+      <span className="hidden w-28 shrink-0 text-right text-xs text-muted-foreground tabular md:block">
+        {new Date(item.updatedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+      </span>
+      <span className="hidden w-20 shrink-0 text-right text-xs text-muted-foreground tabular md:block">
+        {item.kind === 'folder' ? '' : formatBytes(item.bytes)}
+      </span>
+    </div>
+  )
 
   return (
     <div
@@ -123,30 +150,28 @@ export function FilesView() {
     >
       <div className="flex flex-nowrap items-center gap-1.5 border-b border-border px-2 py-2 md:px-6">
         <nav aria-label="路径" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm">
-          <Link to="/files" className="icon-btn size-9" aria-label="根目录">
+          <Link to="/files" className="flex h-9 shrink-0 items-center gap-1 rounded px-1 text-muted-foreground hover:text-foreground">
             <Home className="size-4" />
+            <span className={crumbs.length ? 'hidden sm:inline' : ''}>全部文件</span>
           </Link>
           {crumbs.map((crumb) => (
             <span key={crumb.to} className="flex min-w-0 items-center gap-0.5">
               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <Link to={crumb.to} className="max-w-[9rem] truncate rounded px-1 hover:bg-accent md:max-w-none">
+              <Link to={crumb.to} className="max-w-[8rem] truncate rounded px-1 hover:bg-accent md:max-w-none">
                 {crumb.label}
               </Link>
             </span>
           ))}
         </nav>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {caps?.search && (
-            <label className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2">
+            <label className="flex h-9 items-center gap-1.5 rounded-md border border-border px-2">
               <Search className="size-4 text-muted-foreground" aria-hidden />
               <input
                 value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value)
-                  if (!searching) setSearching(true)
-                }}
+                onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索"
-                className="w-20 min-w-0 bg-transparent text-sm outline-none md:w-40"
+                className="w-16 min-w-0 bg-transparent text-sm outline-none sm:w-28 md:w-40"
                 aria-label="搜索当前列表"
               />
               {query && (
@@ -156,13 +181,30 @@ export function FilesView() {
               )}
             </label>
           )}
+          <button
+            type="button"
+            className="icon-btn hidden size-9 md:inline-flex"
+            onClick={() => setLayoutAndStore(layout === 'list' ? 'grid' : 'list')}
+            aria-label={layout === 'list' ? '换成图标' : '换成列表'}
+            title={layout === 'list' ? '图标视图' : '列表视图'}
+          >
+            {layout === 'list' ? <Grid className="size-4" /> : <List className="size-4" />}
+          </button>
           {caps?.write && (
             <>
-              <button type="button" className="icon-btn size-9" onClick={() => fileInput.current?.click()} aria-label="上传">
-                {uploading ? <Spinner /> : <Upload className="size-[18px]" />}
+              <button
+                type="button"
+                className="btn h-9 min-h-9 px-3 text-[13px]"
+                onClick={() => fileInput.current?.click()}
+              >
+                <Upload className="size-4" aria-hidden /> 上传
               </button>
-              <button type="button" className="icon-btn size-9" onClick={() => setNewFolder(true)} aria-label="新建文件夹">
-                <FolderPlus className="size-[18px]" />
+              <button
+                type="button"
+                className="btn btn-secondary h-9 min-h-9 px-3 text-[13px]"
+                onClick={() => setNewFolder(true)}
+              >
+                <FolderPlus className="size-4" aria-hidden /> 新建
               </button>
               <input
                 ref={fileInput}
@@ -179,72 +221,92 @@ export function FilesView() {
         </div>
       </div>
 
+      {layout === 'list' && items.length > 0 && (
+        <div className="hidden items-center gap-3 border-b border-border px-4 py-1.5 text-[11px] text-muted-foreground md:flex">
+          <span className="min-w-0 flex-1">名称</span>
+          <span className="w-20 text-right">项目</span>
+          <span className="w-28 text-right">修改时间</span>
+          <span className="w-20 text-right">大小</span>
+          <span className="w-9" />
+        </div>
+      )}
+
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-1 py-1 md:px-4">
-        {listing.loading && !items.length && <LoadingBlock />}
+        {listing.loading && !items.length && <RowsSkeleton />}
         {!listing.loading && !items.length && (
           <EmptyState
-            icon={<FileIcon item={{ kind: 'folder' } as MediaItem} className="size-8" />}
-            title={query ? '这个文件夹里没有匹配的' : '这个文件夹是空的'}
+            icon={<Upload className="size-8" />}
+            title={query ? '这里没有匹配的' : '这个文件夹是空的'}
             hint={
               query
                 ? '换个字试试，或者清空搜索。'
                 : caps?.write
-                  ? '把文件拖进来，或者点右上角的上传。'
+                  ? '把文件拖进来，或者点上面的「上传」。'
                   : '来源里还没有文件。'
             }
           />
         )}
-        <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
-          {virtualizer.getVirtualItems().map((virtual) => {
-            const item = items[virtual.index]
-            if (!item) return null
-            return (
-              <div
-                key={`${item.sourceId}:${item.id}`}
-                style={{ transform: `translateY(${virtual.start}px)`, height: 58 }}
-                className="absolute inset-x-0 flex items-center gap-1 pr-1"
-              >
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
-                  onClick={() => {
-                    if (item.kind === 'folder') navigate(`/files/${encodePath(item.path)}`)
-                    else setPreview(item)
-                  }}
+        {layout === 'list' ? (
+          <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+            {virtualizer.getVirtualItems().map((virtual) => {
+              const item = items[virtual.index]
+              if (!item) return null
+              return (
+                <div
+                  key={`${item.sourceId}:${item.id}`}
+                  style={{ transform: `translateY(${virtual.start}px)`, height: 56 }}
+                  className="absolute inset-x-0 flex items-center gap-1 pr-1"
                 >
-                  <span className="text-muted-foreground">
-                    <FileIcon item={item} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px]">{item.name}</span>
-                    {item.kind !== 'folder' && (
-                      <span className="text-xs text-muted-foreground tabular">{formatBytes(item.bytes)}</span>
-                    )}
-                  </span>
-                </button>
-                {item.downloadUrl && (
-                  <a className="icon-btn size-9" href={item.downloadUrl} download aria-label={`下载 ${item.name}`}>
-                    <Download className="size-4" />
-                  </a>
-                )}
-                {(caps?.write || caps?.browseTree) && (
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left hover:bg-accent"
+                    onClick={() => {
+                      if (item.kind === 'folder') navigate(`/files/${encodePath(item.path)}`)
+                      else setPreview(item)
+                    }}
+                  >
+                    {row(item)}
+                  </button>
+                  {item.downloadUrl && (
+                    <a className="icon-btn size-9" href={item.downloadUrl} download aria-label={`下载 ${item.name}`}>
+                      <Download className="size-4" />
+                    </a>
+                  )}
                   <button type="button" className="icon-btn size-9" onClick={() => setMenu(item)} aria-label="更多操作">
                     <MoreHorizontal className="size-4" />
                   </button>
-                )}
-              </div>
-            )
-          })}
-        </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-3 px-2 py-2 sm:grid-cols-4 lg:grid-cols-5">
+            {items.map((item) => (
+              <button
+                key={`${item.sourceId}:${item.id}`}
+                type="button"
+                className="flex flex-col items-center gap-2 rounded-lg p-3 text-center hover:bg-accent"
+                onClick={() => {
+                  if (item.kind === 'folder') navigate(`/files/${encodePath(item.path)}`)
+                  else setPreview(item)
+                }}
+              >
+                <FileIcon item={item} className="size-8" />
+                <span className="line-clamp-2 break-all text-xs leading-snug">{item.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <Sentinel onHit={listing.loadMore} enabled={!listing.done && !query} />
       </div>
 
       {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-xl border-2 border-dashed border-[var(--seal)] bg-[var(--seal-soft)] text-sm font-medium">
+        <div className="pointer-events-none absolute inset-3 z-20 grid place-items-center rounded-xl border-2 border-dashed border-seal bg-seal-soft text-sm font-medium">
           放手，传到这里
         </div>
       )}
 
+      {progress && <UploadBar name={progress.name} progress={progress.value} />}
       {preview && <FilePreview item={preview} sourceId={sourceId} onClose={() => setPreview(null)} />}
 
       <Dialog open={!!menu} onClose={() => setMenu(null)} title={menu?.name ?? '操作'}>
@@ -287,7 +349,7 @@ export function FilesView() {
                 setMenu(null)
               }}
             >
-              <Trash2 className="size-4" aria-hidden /> 删除
+              <Trash className="size-4" aria-hidden /> 删除
             </button>
           )}
         </div>
@@ -348,7 +410,6 @@ export function FilesView() {
           }
         }}
       />
-      {searching && <span className="sr-only">正在按名字过滤</span>}
     </div>
   )
 }

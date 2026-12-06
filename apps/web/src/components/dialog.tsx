@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { X } from 'lucide-react'
+import { X } from './icons'
 
 interface DialogProps {
   open: boolean

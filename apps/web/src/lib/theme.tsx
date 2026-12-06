@@ -1,3 +1,4 @@
+import { setVariant } from 'kubai-icons-react'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 type Mode = 'light' | 'dark' | 'system'
@@ -10,8 +11,8 @@ interface ThemeValue {
 
 const ThemeContext = createContext<ThemeValue | null>(null)
 const STORAGE = 'shelf.theme'
-const LIGHT_META = '#f7f7f8'
-const DARK_META = '#2a2c31'
+const LIGHT_META = '#f5f6f8'
+const DARK_META = '#15171a'
 
 function systemDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -30,6 +31,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const next = mode === 'system' ? query.matches : mode === 'dark'
       setDark(next)
       document.documentElement.classList.toggle('dark', next)
+      document.documentElement.style.colorScheme = next ? 'dark' : 'light'
+      setVariant(document.documentElement, 'color')
       document.querySelector('meta[name="theme-color"]')?.setAttribute('content', next ? DARK_META : LIGHT_META)
     }
     update()
@@ -39,7 +42,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [mode])
 
   const setMode = useCallback((next: Mode) => {
-    localStorage.setItem(STORAGE, next)
+    if (next === 'system') localStorage.removeItem(STORAGE)
+    else localStorage.setItem(STORAGE, next)
     setModeState(next)
   }, [])
 

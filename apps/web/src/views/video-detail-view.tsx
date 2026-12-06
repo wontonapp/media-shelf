@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import Artplayer, { type Option } from 'artplayer'
-import { ArrowLeft, Captions, RefreshCw } from 'lucide-react'
-import type { MediaItem } from '@media-shelf/adapter-core'
 
 import { ErrorBox, Spinner } from '../components/feedback'
+import { ArrowLeft, Download, Subtitles } from '../components/icons'
+import { Thumb } from '../components/media'
+import { useListing } from '../lib/use-listing'
 import { getItemEncoded } from '../lib/api'
-import { formatBytes, formatDuration } from '../lib/format'
+import { formatDuration } from '../lib/format'
 import { useSource } from '../lib/source'
+import type { MediaItem } from '@media-shelf/adapter-core'
 
 const RESUME_PREFIX = 'shelf.resume.'
 
@@ -35,6 +37,7 @@ export function VideoDetailView() {
     if (!item?.streamUrl || !holder.current) return
     const key = `${RESUME_PREFIX}${item.sourceId}:${item.id}`
     const saved = Number(localStorage.getItem(key) ?? 0)
+    const compact = window.matchMedia('(max-width: 640px)').matches
     const first = item.videoMeta?.subtitles?.[0]
     const options: Option = {
       container: holder.current,
@@ -42,18 +45,18 @@ export function VideoDetailView() {
       poster: item.posterUrl ?? '',
       autoplay: true,
       playsInline: true,
-      setting: true,
-      playbackRate: true,
-      aspectRatio: true,
+      muted: false,
+      setting: !compact,
+      playbackRate: !compact,
+      pip: !compact,
       fullscreen: true,
-      fullscreenWeb: true,
-      airplay: true,
-      pip: true,
+      fullscreenWeb: !compact,
+      airplay: !compact,
       miniProgressBar: true,
-      theme: '#c46a2e',
+      theme: '#c8723c',
     }
     if (first) {
-      options.subtitle = { url: first.url, type: 'vtt', escape: false, style: { fontSize: '26px' } }
+      options.subtitle = { url: first.url, type: 'vtt', escape: false, style: { fontSize: compact ? '20px' : '26px' } }
     }
     const player = new Artplayer(options)
     art.current = player
@@ -73,12 +76,11 @@ export function VideoDetailView() {
     }
     player.on('video:timeupdate', save)
     player.on('video:ended', () => localStorage.removeItem(key))
-    const onHide = () => save()
-    document.addEventListener('visibilitychange', onHide)
+    document.addEventListener('visibilitychange', save)
 
     return () => {
       save()
-      document.removeEventListener('visibilitychange', onHide)
+      document.removeEventListener('visibilitychange', save)
       player.destroy()
       art.current = null
     }
@@ -88,56 +90,86 @@ export function VideoDetailView() {
 
   if (!item) {
     return (
-      <div className="flex h-[60dvh] items-center justify-center">
+      <div className="flex h-[70dvh] items-center justify-center">
         <Spinner />
       </div>
     )
   }
 
+  const name = item.name.replace(/\.[^.]+$/, '')
+
   return (
-    <div className="mx-auto max-w-5xl px-0 pb-24 md:px-6">
-      <div className="flex items-center gap-2 px-3 py-2">
-        <Link to="/video" className="icon-btn" aria-label="回到影视">
+    <div className="-mt-0 min-h-[100dvh] bg-[#15171a] pb-4 text-[#f1f0ee]">
+      <div className="mx-auto flex max-w-5xl items-center gap-2 px-2 py-2 md:px-4">
+        <Link to="/video" className="icon-btn size-9 text-white/70 hover:bg-white/10 hover:text-white" aria-label="回到影视">
           <ArrowLeft className="size-5" />
         </Link>
-        <div className="min-w-0">
-          <h2 className="truncate text-[15px] font-medium">{item.name.replace(/\.[^.]+$/, '')}</h2>
-          <p className="text-xs text-muted-foreground tabular">
-            {formatBytes(item.bytes)}
-            {item.durationSec ? ` · ${formatDuration(item.durationSec)}` : ''}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[15px] font-medium">{name}</p>
+          <p className="text-xs text-white/45">
+            {item.durationSec ? formatDuration(item.durationSec) : '视频'}
+            {resumed > 0 ? ` · 上次看到 ${formatDuration(resumed)}` : ''}
           </p>
         </div>
-        <a className="icon-btn ml-auto" href={item.downloadUrl} download aria-label="下载原片">
-          <RefreshCw className="hidden" />
-          <span className="text-xs">下载</span>
+        <a
+          className="icon-btn size-9 text-white/70 hover:bg-white/10 hover:text-white"
+          href={item.downloadUrl}
+          download
+          aria-label="下载"
+        >
+          <Download className="size-5" />
         </a>
       </div>
 
-      <div ref={holder} className="aspect-video w-full overflow-hidden bg-black md:rounded-xl" />
+      <div className="bg-black">
+        <div ref={holder} className="mx-auto aspect-video w-full max-w-5xl md:rounded-none" />
+      </div>
 
-      {resumed > 0 && (
-        <p className="px-3 pt-2 text-xs text-muted-foreground">已从 {Math.floor(resumed / 60)}:{String(Math.floor(resumed % 60)).padStart(2, '0')} 接着看</p>
-      )}
-
-      {!!item.videoMeta?.subtitles?.length && (
-        <div className="flex flex-wrap items-center gap-1.5 px-3 pt-3">
-          <Captions className="size-4 text-muted-foreground" aria-hidden />
-          {item.videoMeta.subtitles.map((track) => (
-            <button
-              key={track.url}
-              type="button"
-              className="chip"
-              onClick={() => void art.current?.subtitle.switch(track.url, { type: 'vtt', name: track.label })}
-            >
-              {track.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <p className="px-3 pt-3 text-xs text-muted-foreground">
-        {item.path}
-      </p>
+      <div className="mx-auto max-w-5xl px-3 pt-3">
+        {!!item.videoMeta?.subtitles?.length && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-2">
+            <Subtitles className="size-4 text-white/50" aria-hidden />
+            {item.videoMeta.subtitles.map((track) => (
+              <button
+                key={track.url}
+                type="button"
+                className="rounded-full border border-white/20 px-3 py-1 text-xs text-white/80 hover:bg-white/10"
+                onClick={() => void art.current?.subtitle.switch(track.url, { type: 'vtt', name: track.label })}
+              >
+                {track.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-white/40">
+          {new Date(item.updatedAt).toLocaleDateString('zh-CN')}
+          {item.width && item.height ? ` · ${item.width}×${item.height}` : ''}
+        </p>
+        <NextUp sourceId={sourceId} current={item} />
+      </div>
     </div>
+  )
+}
+
+function NextUp({ sourceId, current }: { sourceId: string; current: MediaItem }) {
+  const listing = useListing(sourceId, {
+    parentId: current.parentId ?? undefined,
+    kinds: ['video'],
+    limit: 12,
+  })
+  const next = listing.items.filter((item) => item.id !== current.id).slice(0, 8)
+  if (!next.length) return null
+  return (
+    <section className="mt-6">
+      <h3 className="mb-2 text-sm font-medium text-white/70">接下来</h3>
+      <div className="grid grid-cols-3 gap-3 md:grid-cols-4">
+        {next.map((item) => (
+          <Link key={item.id} to={`/video/${item.id64}`} className="group">
+            <Thumb item={item} className="aspect-video w-full" rounded="rounded-md" title />
+            <p className="mt-1 truncate text-xs text-white/70">{item.name.replace(/\.[^.]+$/, '')}</p>
+          </Link>
+        ))}
+      </div>
+    </section>
   )
 }

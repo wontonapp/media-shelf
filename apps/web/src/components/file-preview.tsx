@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { marked } from 'marked'
-import { Download, ExternalLink, X } from 'lucide-react'
+import { ArrowUpRight, Download, X } from './icons'
 import type { MediaItem } from '@media-shelf/adapter-core'
 
 import { textPreview } from '../lib/api'
@@ -53,7 +53,7 @@ export function FilePreview({
         )}
         {item.streamUrl && (
           <a className="icon-btn" href={item.streamUrl} target="_blank" rel="noreferrer" aria-label="新窗口打开">
-            <ExternalLink className="size-5" />
+            <ArrowUpRight className="size-5" />
           </a>
         )}
       </header>

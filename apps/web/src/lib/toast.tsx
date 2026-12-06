@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
-import { AlertCircle, Check } from 'lucide-react'
+import { CircleAlert, Check } from '../components/icons'
 
 interface Toast {
   id: number
@@ -32,7 +32,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             {toast.kind === 'ok' ? (
               <Check className="size-4 text-[var(--ok)]" aria-hidden />
             ) : (
-              <AlertCircle className="size-4 text-[var(--destructive)]" aria-hidden />
+              <CircleAlert className="size-4 text-[var(--destructive)]" aria-hidden />
             )}
             <span>{toast.text}</span>
           </div>

@@ -41,7 +41,7 @@ export function registerMediaRoutes(
       purpose: decoded.purpose,
       sourceId: decoded.sourceId,
       itemId: decoded.itemId,
-      version: req.params.purpose === 'sub' ? (req.query.r ?? '') : (req.query.v ?? ''),
+      version: req.query.v ?? '',
       exp: decoded.expires,
       sig: req.params.sig,
     })
@@ -62,7 +62,7 @@ export function registerMediaRoutes(
       if (thumbSize) return sendThumb(req, reply, deps, adapter, item, thumbSize)
 
       if (purpose === 'sub') {
-        const ref = req.query.r
+        const ref = req.query.v
         if (!ref || !adapter.getSubtitle) throw new MediaError(404, 'no_subtitle', '没有字幕')
         const raw = await adapter.getSubtitle(item, ref)
         const body = toVtt(raw)

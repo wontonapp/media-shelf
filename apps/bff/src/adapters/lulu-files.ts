@@ -238,6 +238,7 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
     if (raw.width !== undefined) item.width = Number(raw.width)
     if (raw.height !== undefined) item.height = Number(raw.height)
     if (raw.durationSec !== undefined) item.durationSec = Number(raw.durationSec)
+    if (raw.children !== undefined) item.children = Number(raw.children)
     if (raw.audioMeta) item.audioMeta = raw.audioMeta as MediaItem['audioMeta']
     if (raw.videoMeta) item.videoMeta = raw.videoMeta as MediaItem['videoMeta']
     if (raw.origin) item.origin = raw.origin as MediaItem['origin']
