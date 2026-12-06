@@ -8,7 +8,7 @@ import Zoom from 'yet-another-react-lightbox/plugins/zoom'
 import type { MediaItem } from '@media-shelf/adapter-core'
 
 import { EmptyState, ErrorBox, TilesSkeleton, Sentinel, UploadBar } from '../components/feedback'
-import { Check, Download, Images, Trash, Upload, X } from '../components/icons'
+import { Check, Download, Images, Trash, UploadLine, X } from '../components/icons'
 import { dayLabel, takenAtOf } from '../lib/format'
 import { remove, upload } from '../lib/api'
 import { useListing } from '../lib/use-listing'
@@ -159,7 +159,7 @@ export function PhotosView() {
             onClick={() => fileInput.current?.click()}
             disabled={!source?.capabilities.write}
           >
-            <Upload className="size-4" aria-hidden /> 上传
+            <UploadLine className="size-4" aria-hidden /> 上传
           </button>
           <button
             type="button"

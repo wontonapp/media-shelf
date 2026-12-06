@@ -14,7 +14,7 @@ export function ThemeMenu() {
   const { mode, dark, setMode } = useTheme()
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
-  const Current = mode === 'system' ? Monitor : dark ? Moon : Sun
+  const Current = dark ? Moon : Sun
 
   useEffect(() => {
     if (!open) return

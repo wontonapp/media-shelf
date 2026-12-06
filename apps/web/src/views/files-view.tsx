@@ -8,7 +8,6 @@ import { FilePreview } from '../components/file-preview'
 import {
   ChevronRight,
   Download,
-  FolderPlus,
   Grid,
   Home,
   List,
@@ -17,6 +16,8 @@ import {
   Search,
   Trash,
   Upload,
+  UploadLine,
+  FolderPlusLine,
   X,
 } from '../components/icons'
 import { FileIcon } from '../components/media'
@@ -127,7 +128,7 @@ export function FilesView() {
         {new Date(item.updatedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
       </span>
       <span className="hidden w-20 shrink-0 text-right text-xs text-muted-foreground tabular md:block">
-        {item.kind === 'folder' ? '' : formatBytes(item.bytes)}
+        {item.kind === 'folder' ? '—' : formatBytes(item.bytes)}
       </span>
     </div>
   )
@@ -148,39 +149,22 @@ export function FilesView() {
         if (event.dataTransfer.files.length) void doUpload(event.dataTransfer.files)
       }}
     >
-      <div className="flex flex-nowrap items-center gap-1.5 border-b border-border px-2 py-2 md:px-6">
-        <nav aria-label="路径" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm">
-          <Link to="/files" className="flex h-9 shrink-0 items-center gap-1 rounded px-1 text-muted-foreground hover:text-foreground">
-            <Home className="size-4" />
-            <span className={crumbs.length ? 'hidden sm:inline' : ''}>全部文件</span>
-          </Link>
-          {crumbs.map((crumb) => (
-            <span key={crumb.to} className="flex min-w-0 items-center gap-0.5">
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              <Link to={crumb.to} className="max-w-[8rem] truncate rounded px-1 hover:bg-accent md:max-w-none">
-                {crumb.label}
-              </Link>
-            </span>
-          ))}
-        </nav>
-        <div className="flex shrink-0 items-center gap-1">
-          {caps?.search && (
-            <label className="flex h-9 items-center gap-1.5 rounded-md border border-border px-2">
-              <Search className="size-4 text-muted-foreground" aria-hidden />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索"
-                className="w-16 min-w-0 bg-transparent text-sm outline-none sm:w-28 md:w-40"
-                aria-label="搜索当前列表"
-              />
-              {query && (
-                <button type="button" onClick={() => setQuery('')} aria-label="清空搜索">
-                  <X className="size-3.5 text-muted-foreground" />
-                </button>
-              )}
-            </label>
-          )}
+      <div className="flex flex-col gap-1.5 border-b border-border px-2 py-2 md:flex-row md:items-center md:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <nav aria-label="路径" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm">
+            <Link to="/files" className="flex h-9 shrink-0 items-center gap-1 rounded px-1 text-muted-foreground hover:text-foreground">
+              <Home className="size-4" />
+              <span>全部文件</span>
+            </Link>
+            {crumbs.map((crumb) => (
+              <span key={crumb.to} className="flex min-w-0 items-center gap-0.5">
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <Link to={crumb.to} className="max-w-[8rem] truncate rounded px-1 hover:bg-accent md:max-w-none">
+                  {crumb.label}
+                </Link>
+              </span>
+            ))}
+          </nav>
           <button
             type="button"
             className="icon-btn hidden size-9 md:inline-flex"
@@ -190,6 +174,25 @@ export function FilesView() {
           >
             {layout === 'list' ? <Grid className="size-4" /> : <List className="size-4" />}
           </button>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {caps?.search && (
+            <label className="flex h-9 flex-1 items-center gap-1.5 rounded-md border border-border px-2 md:flex-none">
+              <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="搜索"
+                className="w-full min-w-0 bg-transparent text-sm outline-none md:w-40"
+                aria-label="搜索当前列表"
+              />
+              {query && (
+                <button type="button" onClick={() => setQuery('')} aria-label="清空搜索">
+                  <X className="size-3.5 text-muted-foreground" />
+                </button>
+              )}
+            </label>
+          )}
           {caps?.write && (
             <>
               <button
@@ -197,14 +200,14 @@ export function FilesView() {
                 className="btn h-9 min-h-9 px-3 text-[13px]"
                 onClick={() => fileInput.current?.click()}
               >
-                <Upload className="size-4" aria-hidden /> 上传
+                <UploadLine className="size-4" aria-hidden /> 上传
               </button>
               <button
                 type="button"
                 className="btn btn-secondary h-9 min-h-9 px-3 text-[13px]"
                 onClick={() => setNewFolder(true)}
               >
-                <FolderPlus className="size-4" aria-hidden /> 新建
+                <FolderPlusLine className="size-4" aria-hidden /> 新建
               </button>
               <input
                 ref={fileInput}

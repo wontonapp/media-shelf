@@ -83,3 +83,6 @@ export const AudioLinesLine = stroked(Line.AudioLines, 'people')
 export const FileVideoLine = stroked(Line.FileVideo, 'money')
 export const ImagesLine = stroked(Line.Images, 'lulu')
 export const FileTextLine = stroked(Line.FileText, 'system')
+
+export const UploadLine = control(Line.Upload)
+export const FolderPlusLine = control(Line.FolderPlus)

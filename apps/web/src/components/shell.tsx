@@ -122,7 +122,7 @@ export function Shell() {
       ) : error && !config ? (
         <ErrorBox error={new ApiError(0, 'config', error)} onRetry={() => void reload()} />
       ) : (
-        <main className={`mx-auto w-full max-w-6xl ${detail ? 'pb-6' : 'pb-28 md:pb-24'}`}>
+        <main className={detail ? 'w-full pb-6' : 'mx-auto w-full max-w-6xl pb-28 md:pb-24'}>
           {source && !source.health.ok && !detail && (
             <div className="mx-2 mt-2 flex items-center gap-3 rounded-md bg-[var(--seal-soft)] px-3 py-2 text-sm md:mx-6">
               <span className="min-w-0 flex-1">
@@ -147,13 +147,13 @@ export function Shell() {
               to={tab.to}
               className={({ isActive }) =>
                 `flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${
-                  isActive ? 'text-seal' : 'text-muted-foreground'
+                  isActive ? 'text-foreground' : 'text-muted-foreground'
                 }`
               }
             >
               {({ isActive }) => (
                 <>
-                  <span className={`flex size-9 items-center justify-center rounded-full ${isActive ? 'bg-seal-soft' : ''}`}>
+                  <span className={`flex size-9 items-center justify-center rounded-full ${isActive ? 'bg-accent' : ''}`}>
                     <tab.icon className={`size-[21px] ${isActive ? '' : 'opacity-80'}`} aria-hidden />
                   </span>
                   <span className={isActive ? 'font-medium' : ''}>{tab.label}</span>

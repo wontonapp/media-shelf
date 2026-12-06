@@ -285,16 +285,6 @@
     color: var(--sidebar-accent-foreground);
     font-weight: 500;
   }
-  .nav-active::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 10px;
-    bottom: 10px;
-    width: 3px;
-    border-radius: 999px;
-    background: var(--seal);
-  }
 }
 
 @keyframes shimmer {
