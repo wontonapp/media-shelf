@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomUUID, sign as edSign, verify as edVerify } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomUUID, sign as edSign, verify as edVerify, type KeyObject } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -29,11 +29,21 @@ interface Node {
   updatedAt: number
 }
 
+export interface FakeRequest {
+  method: string
+  path: string
+  auth: string | undefined
+  contentLength: string | undefined
+  contentType: string | undefined
+}
+
 export interface FakeLulu {
   url: string
   close(): Promise<void>
   nodes: Map<string, Node>
-  issueAppToken(audience: string): string
+  requests: FakeRequest[]
+  issueAppToken(audience: string, over?: Record<string, unknown>): string
+  mintWith(privateKey: KeyObject, payload: Record<string, unknown>, alg?: string): string
 }
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -91,29 +101,37 @@ export async function startFakeLulu(): Promise<FakeLulu> {
   put(null, 'c-clip.srt', 'document', 'application/x-subrip', Buffer.from('1\n00:00:00,500 --> 00:00:01,500\n嗨\n'))
   put(null, 'e-note.txt', 'document', 'text/plain', Buffer.from('hello note\n'))
 
-  function issueAppToken(audience: string): string {
-    const header = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' })).toString('base64url')
+  function mintWith(key: KeyObject, claims: Record<string, unknown>, alg = 'EdDSA'): string {
+    const header = Buffer.from(JSON.stringify({ alg, typ: 'JWT' })).toString('base64url')
     const payload = Buffer.from(
       JSON.stringify({
         iss: 'lulu',
-        aud: audience,
+        aud: AUDIENCE,
         sub: 'user-1',
         exp: Math.floor(Date.now() / 1000) + 900,
+        ...claims,
       }),
     ).toString('base64url')
-    const sig = edSign(null, Buffer.from(`${header}.${payload}`), privateKey).toString('base64url')
+    const sig = alg === 'none' ? '' : edSign(null, Buffer.from(`${header}.${payload}`), key).toString('base64url')
     return `${header}.${payload}.${sig}`
   }
 
-  function authorised(req: IncomingMessage): boolean {
-    const bearer = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '')
-    if (bearer === SERVICE_TOKEN) return true
-    const [header, payload, sig] = bearer.split('.')
-    if (!header || !payload || !sig) return false
+  function issueAppToken(audience: string, over: Record<string, unknown> = {}): string {
+    return mintWith(privateKey, { aud: audience, ...over })
+  }
+
+  function claimsOf(req: IncomingMessage): { aud?: string; exp?: number } | null {
+    const [header, payload, sig] = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').split('.')
+    if (!header || !payload || !sig) return null
     const ok = edVerify(null, Buffer.from(`${header}.${payload}`), publicKey, Buffer.from(sig, 'base64url'))
-    if (!ok) return false
-    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { aud?: string; exp?: number }
-    return claims.aud === AUDIENCE && (claims.exp ?? 0) > Date.now() / 1000
+    if (!ok) return null
+    return JSON.parse(Buffer.from(payload, 'base64url').toString()) as { aud?: string; exp?: number }
+  }
+
+  function authorised(req: IncomingMessage): boolean {
+    if ((req.headers.authorization ?? '') === `Bearer ${SERVICE_TOKEN}`) return true
+    const claims = claimsOf(req)
+    return !!claims && claims.aud === AUDIENCE && (claims.exp ?? 0) > Date.now() / 1000
   }
 
   function wire(node: Node): Record<string, unknown> {
@@ -126,19 +144,32 @@ export async function startFakeLulu(): Promise<FakeLulu> {
     return out
   }
 
+  const requests: FakeRequest[] = []
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake')
     const parts = url.pathname.split('/').filter(Boolean)
+    requests.push({
+      method: req.method ?? '',
+      path: url.pathname,
+      auth: req.headers.authorization,
+      contentLength: req.headers['content-length'],
+      contentType: req.headers['content-type'],
+    })
 
     if (url.pathname === '/.well-known/jwks.json') {
       return json(res, 200, { keys: [{ ...publicJwk, kid: 'k1', use: 'sig', alg: 'EdDSA' }] })
     }
     if (url.pathname === '/api/auth/app-token') {
-      if ((req.headers.authorization ?? '') !== `Bearer ${IDENTITY}`) return json(res, 401, { error: 'unauthorized' })
+      if ((req.headers.authorization ?? '') !== `Bearer ${IDENTITY}` && !claimsOf(req)) return json(res, 401, { error: 'unauthorized' })
       const body = JSON.parse((await readBody(req)).toString() || '{}') as { audience?: string }
       return json(res, 200, { token: issueAppToken(body.audience ?? AUDIENCE), expiresIn: 900 })
     }
     if (!authorised(req)) return json(res, 401, { error: 'unauthorized' })
+
+    if (parts[0] === 'subtitle-redirect' && parts[1] && parts[2]) {
+      res.writeHead(302, { location: `/api/files/${parts[1]}/subtitle/${parts[2]}` })
+      return res.end()
+    }
 
     if (url.pathname === '/api/files' && req.method === 'GET') {
       const parentId = url.searchParams.get('parentId')
@@ -245,7 +276,9 @@ export async function startFakeLulu(): Promise<FakeLulu> {
   return {
     url: `http://127.0.0.1:${port}`,
     nodes,
+    requests,
     issueAppToken,
+    mintWith,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   }
 }

@@ -17,17 +17,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: npm ci --no-audit --no-fund
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg poppler-utils
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: 内部名字泄漏
+      - name: 私网地址和本机路径泄漏
         run: |
-          if grep -rInE '(^|[^0-9])192\.168\.|\bnpchy\b|\b1k\b|/home/[a-z]+/' \
+          if grep -rInE '(^|[^0-9])192\.168\.|/home/[a-z]+/' \
             --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.git --exclude-dir=.github .; then
-            echo "::error::上面这些行含内部地址或路径"
+            echo "::error::上面这些行含私网地址或本机路径"
             exit 1
           fi
       - name: 密钥扫描

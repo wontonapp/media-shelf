@@ -17,16 +17,18 @@ import { registerMediaRoutes } from './media.js'
 import { createSigner } from './sign.js'
 import { sourceRegistry } from './sources.js'
 import { ThumbnailService } from './thumbs.js'
+import { TicketService } from './tickets.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 export const WEB_DIST = join(here, '..', '..', 'web', 'dist')
 
 export async function build(config: Config = loadConfig()) {
   const level = process.env.LOG_LEVEL ?? (process.env.NODE_ENV === 'test' ? 'silent' : 'info')
-  const app = Fastify({ logger: { level }, trustProxy: true })
+  const app = Fastify({ logger: { level }, trustProxy: config.trustProxy })
   const signer = createSigner(config.signingSecret, config.publicOrigin ?? '')
   const adapterFor = sourceRegistry(config, signer)
   const thumbs = new ThumbnailService(config.dataDir, config.thumbMaxSourceMb)
+  const tickets = new TicketService()
   await thumbs.init()
 
   await app.register(cookie)
@@ -35,7 +37,7 @@ export async function build(config: Config = loadConfig()) {
     { parseAs: 'string' },
     (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(body as string))),
   )
-  await app.register(multipart, { limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } })
+  await app.register(multipart, { limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 }, throwFileSizeLimit: true })
 
   app.addHook('onSend', async (_req, reply) => {
     reply.header('x-content-type-options', 'nosniff')
@@ -62,8 +64,8 @@ export async function build(config: Config = loadConfig()) {
       .header('cache-control', 'no-store')
       .send(loginPage('', req.query.next ?? '')),
   )
-  registerMediaRoutes(app, { signer, adapterFor, thumbs })
-  registerApiRoutes(app, { config, signer, adapterFor })
+  registerMediaRoutes(app, { signer, adapterFor, thumbs, tickets })
+  registerApiRoutes(app, { config, signer, adapterFor, tickets })
 
   if (existsSync(join(WEB_DIST, 'index.html'))) {
     await app.register(fastifyStatic, {

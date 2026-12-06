@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-import { getConfig, setUnauthorizedHandler, type AppConfig, type SourceInfo } from './api'
+import { getConfig, setUnauthorizedHandler, whenLuluReady, type AppConfig, type SourceInfo } from './api'
 
 interface SourceValue {
   config: AppConfig | null
@@ -28,6 +28,7 @@ export function SourceProvider({ children }: { children: ReactNode }) {
     setLoading(true)
     setError(null)
     try {
+      await whenLuluReady()
       const next = await getConfig()
       setConfig(next)
       setUnauthorized(false)

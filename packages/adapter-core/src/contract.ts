@@ -120,6 +120,11 @@ export function runAdapterContract(name: string, setup: () => Promise<ContractCa
       } satisfies Partial<MediaError>)
     })
 
+    it('rejects ids that climb out of the source', async () => {
+      const err = await c.adapter.getItem('/../../etc/passwd').catch((e: unknown) => e)
+      expect([400, 404]).toContain((err as MediaError).status)
+    })
+
     it('streams a whole file', async () => {
       const descriptor = await c.adapter.getStream(c.seed.image.id)
       expect(descriptor.url).toBeTruthy()
@@ -152,22 +157,20 @@ export function runAdapterContract(name: string, setup: () => Promise<ContractCa
       ).rejects.toMatchObject({ status: 416 } satisfies Partial<MediaError>)
     })
 
-    if (c?.adapter.capabilities.thumbnails !== false) {
-      it('renders a thumbnail for an image', async () => {
-        const thumb = await c.adapter.getThumbnail?.(c.seed.image, 'md')
-        expect(thumb).toBeTruthy()
-        expect(thumb!.bytes.length).toBeGreaterThan(0)
-        expect(thumb!.mime.startsWith('image/')).toBe(true)
-        expect(thumb!.version).not.toBe('')
-      })
-    }
+    it('renders a thumbnail for an image', async () => {
+      if (c.adapter.capabilities.thumbnails === false || !c.adapter.getThumbnail) return
+      const thumb = await c.adapter.getThumbnail(c.seed.image, 'md')
+      expect(thumb).toBeTruthy()
+      expect(thumb!.bytes.length).toBeGreaterThan(0)
+      expect(thumb!.mime.startsWith('image/')).toBe(true)
+      expect(thumb!.version).not.toBe('')
+    })
 
-    if (c?.adapter.capabilities.search) {
-      it('searches by name', async () => {
-        const res = await c.adapter.search?.(c.seed.image.name.slice(0, 5), { limit: 100 })
-        expect(res!.items.map((i) => i.id)).toContain(c.seed.image.id)
-      })
-    }
+    it('searches by name', async () => {
+      if (!c.adapter.capabilities.search || !c.adapter.search) return
+      const res = await c.adapter.search(c.seed.image.name.slice(0, 5), { limit: 100 })
+      expect(res!.items.map((i) => i.id)).toContain(c.seed.image.id)
+    })
   })
 }
 

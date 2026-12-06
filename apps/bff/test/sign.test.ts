@@ -31,6 +31,15 @@ describe('signer', () => {
     expect(bad).toEqual({ ok: false, reason: 'bad-signature' })
   })
 
+  it('keeps pipe characters inside one field', () => {
+    const signer = createSigner(secret, '')
+    const url = signer.sign('stream', 'a|b', 'c')
+    const parts = parse(url)
+    const decoded = decodeSignedParams(parts)!
+    expect(decoded.sourceId).toBe('a|b')
+    expect(signer.verify({ ...decoded, version: '', exp: decoded.expires, sig: parts.sig }).ok).toBe(true)
+  })
+
   it('expires', () => {
     const signer = createSigner(secret, '')
     const url = signer.sign('stream', 'local', '/a.txt', '', -5)

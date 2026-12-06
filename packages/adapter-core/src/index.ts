@@ -156,6 +156,8 @@ export interface MediaSourceAdapter {
   ): Promise<ByteStream>
   /** Raw thumbnail bytes; BFF's sharp stage resizes and caches them. */
   getThumbnail?(item: MediaItem, size: ThumbSize, signal?: AbortSignal): Promise<Thumbnail | null>
+  /** Local file path when the source lives on this machine (avoids spooling). */
+  localPath?(id: string): Promise<string | null>
   /** Subtitle tracks discovered next to the item. */
   subtitles?(item: MediaItem, signal?: AbortSignal): Promise<SubtitleTrack[]>
   /** Subtitle track text (srt/vtt); `ref` comes from subtitles(). */
@@ -168,7 +170,13 @@ export interface MediaSourceAdapter {
   ): Promise<PageResult<MediaItem>>
   upload?(
     parentId: string | null,
-    file: { stream: NodeJS.ReadableStream; filename: string; mime: string },
+    file: {
+      stream: NodeJS.ReadableStream
+      filename: string
+      mime: string
+      /** Fresh stream after the first one was consumed, used on a 401 retry. */
+      reopen?: () => NodeJS.ReadableStream
+    },
     onProgress?: (bytes: number) => void,
     signal?: AbortSignal,
   ): Promise<MediaItem>
@@ -211,6 +219,10 @@ const EXT_MIME: Record<string, string> = {
   avif: 'image/avif',
   heic: 'image/heic',
   svg: 'image/svg+xml',
+  html: 'text/html',
+  htm: 'text/html',
+  xhtml: 'application/xhtml+xml',
+  xml: 'text/xml',
   mp4: 'video/mp4',
   m4v: 'video/x-m4v',
   mov: 'video/quicktime',

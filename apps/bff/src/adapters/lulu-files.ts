@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ReadableStream as WebReadableStream } from 'node:stream/web'
 
@@ -33,6 +34,7 @@ export interface LuluFilesOptions {
 }
 
 const TIMEOUT_MS = 20_000
+const UPLOAD_TIMEOUT_MS = 10 * 60_000
 
 /**
  * Talks to lulu's file HTTP API, the same surface the lulu web client uses.
@@ -98,12 +100,17 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
     const headers: Record<string, string> = {}
     if (range) headers.range = `bytes=${range.start}-${range.end ?? ''}`
     const res = await this.request(`/api/files/${encodeURIComponent(id)}/content`, { headers, signal })
-    const size = parseSize(res.headers.get('content-range')) ?? Number(res.headers.get('content-length'))
+    const contentRange = res.headers.get('content-range')
+    const length = res.headers.get('content-length')
+    const size = parseSize(contentRange) ?? (res.status === 200 && length !== null ? Number(length) : null)
+    const actual = parseRange(contentRange)
+    const effective =
+      actual ?? (res.status === 206 && range ? { start: range.start, end: range.end ?? (size !== null ? size - 1 : range.start) } : undefined)
     return {
       stream: res.body ? Readable.fromWeb(res.body as WebReadableStream) : Readable.from([]),
-      size: Number.isFinite(size) ? size : null,
+      size: size !== null && Number.isFinite(size) ? size : null,
       mime: res.headers.get('content-type') ?? 'application/octet-stream',
-      range: range?.end === undefined ? undefined : { start: range.start, end: range.end },
+      range: effective,
     }
   }
 
@@ -115,9 +122,22 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
   }
 
   async getSubtitle(item: MediaItem, ref: string): Promise<string> {
-    const url = /^https?:\/\//.test(ref) ? ref : `${this.base}/api/files/${encodeURIComponent(item.id)}/subtitle/${encodeURIComponent(ref)}`
+    const absolute = /^https?:\/\//.test(ref)
+    if (absolute && !this.sameOrigin(ref) && !item.videoMeta?.subtitles?.some((track) => track.url === ref)) {
+      throw new MediaError(400, 'bad_subtitle', '这个字幕地址不在条目的字幕列表里')
+    }
+    const url = absolute ? ref : `${this.base}/api/files/${encodeURIComponent(item.id)}/subtitle/${encodeURIComponent(ref)}`
     const res = await this.requestAbsolute(url)
     return res.text()
+  }
+
+  /** Same-origin refs get the bearer; anything else must stand on its own. */
+  private sameOrigin(url: string): boolean {
+    try {
+      return new URL(url).origin === new URL(this.base).origin
+    } catch {
+      return false
+    }
   }
 
   async subtitles(item: MediaItem): Promise<Array<{ label: string; lang: string; name: string; id: string }>> {
@@ -134,17 +154,44 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
 
   async upload(
     parentId: string | null,
-    file: { stream: NodeJS.ReadableStream; filename: string; mime: string },
-    _onProgress?: (bytes: number) => void,
+    file: { stream: NodeJS.ReadableStream; filename: string; mime: string; reopen?: () => NodeJS.ReadableStream },
+    onProgress?: (bytes: number) => void,
     signal?: AbortSignal,
   ): Promise<MediaItem> {
-    const chunks: Buffer[] = []
-    for await (const chunk of file.stream) chunks.push(Buffer.from(chunk as Buffer))
-    const form = new FormData()
-    if (parentId) form.set('parentId', parentId)
-    form.set('file', new Blob([Buffer.concat(chunks)], { type: file.mime }), assertSafeName(file.filename))
-    const body = await this.request('/api/files', { method: 'POST', body: form, signal })
-    return this.toItem((await body.json()) as Record<string, unknown>)
+    const boundary = `----shelf${randomUUID()}`
+    const name = assertSafeName(file.filename).replace(/["\\\r\n]/g, '_')
+    const prologue = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="parentId"\r\n\r\n${parentId ?? ''}\r\n` +
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${file.mime}\r\n\r\n`,
+    )
+    const epilogue = Buffer.from(`\r\n--${boundary}--\r\n`)
+    const body = (incoming: NodeJS.ReadableStream) =>
+      Readable.from(
+        (async function* () {
+          let sent = 0
+          yield prologue
+          for await (const chunk of incoming) {
+            sent += (chunk as Buffer).length
+            onProgress?.(sent)
+            yield chunk
+          }
+          yield epilogue
+        })(),
+      ) as unknown as ReadableStream
+    const res = await this.request(
+      '/api/files',
+      {
+        method: 'POST',
+        headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+        body: body(file.stream),
+        duplex: 'half',
+        signal,
+      } as RequestInit,
+      false,
+      file.reopen ? () => body(file.reopen!()) : undefined,
+      UPLOAD_TIMEOUT_MS,
+    )
+    return this.toItem((await res.json()) as Record<string, unknown>)
   }
 
   async mkdir(parentId: string | null, name: string): Promise<MediaItem> {
@@ -169,11 +216,17 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
     await this.request(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' })
   }
 
-  private async request(path: string, init: RequestInit = {}, retried = false): Promise<Response> {
+  private async request(
+    path: string,
+    init: RequestInit = {},
+    retried = false,
+    rebuild?: () => RequestInit['body'],
+    timeoutMs = TIMEOUT_MS,
+  ): Promise<Response> {
     const token = await this.tokens.getToken()
     const headers = new Headers(init.headers)
     headers.set('authorization', `Bearer ${token}`)
-    const timeout = AbortSignal.timeout(TIMEOUT_MS)
+    const timeout = AbortSignal.timeout(timeoutMs)
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
     let res: Response
     try {
@@ -181,9 +234,9 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
     } catch (err) {
       throw new MediaError(502, 'lulu_unreachable', `连不上噜噜：${(err as Error).message}`)
     }
-    if (res.status === 401 && !retried && this.tokens.invalidate) {
+    if (res.status === 401 && !retried && this.tokens.invalidate && (rebuild || init.body === undefined || typeof init.body === 'string' || init.body instanceof FormData)) {
       this.tokens.invalidate()
-      return this.request(path, init, true)
+      return this.request(path, rebuild ? { ...init, body: rebuild() } : init, true, rebuild, timeoutMs)
     }
     if (!res.ok) {
       const text = await res.text().catch(() => '')
@@ -193,11 +246,14 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
   }
 
   private async requestAbsolute(url: string): Promise<Response> {
-    const token = await this.tokens.getToken()
-    const res = await fetch(url, {
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
+    const headers: Record<string, string> = {}
+    if (this.sameOrigin(url)) headers.authorization = `Bearer ${await this.tokens.getToken()}`
+    let res: Response
+    try {
+      res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
+    } catch (err) {
+      throw new MediaError(502, 'lulu_unreachable', `拿不到字幕：${(err as Error).message}`)
+    }
     if (!res.ok) throw this.mapError(res.status, await res.text().catch(() => ''))
     return res
   }
@@ -255,5 +311,10 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
 function parseSize(contentRange: string | null): number | null {
   const match = contentRange ? /\/(\d+)$/.exec(contentRange) : null
   return match ? Number(match[1]) : null
+}
+
+function parseRange(contentRange: string | null): { start: number; end: number } | null {
+  const match = contentRange ? /^bytes (\d+)-(\d+)\//.exec(contentRange) : null
+  return match ? { start: Number(match[1]), end: Number(match[2]) } : null
 }
 

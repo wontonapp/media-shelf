@@ -11,6 +11,10 @@ export interface ListingParams {
   sortOrder?: 'asc' | 'desc'
   recursive?: boolean
   limit?: number
+  /** Skip fetching until a parent id has been resolved. */
+  enabled?: boolean
+  /** Bump to reload even when the filters are unchanged. */
+  refresh?: number
 }
 
 interface ListingState {
@@ -40,7 +44,7 @@ export function useListing(sourceId: string, params: ListingParams) {
 
   const load = useCallback(
     async (more: boolean) => {
-      if (!sourceId) return
+      if (!sourceId || params.enabled === false) return
       const gen = generation.current
       setState((s) => ({ ...s, loading: !more, loadingMore: more, error: more ? s.error : null }))
       try {
@@ -61,7 +65,7 @@ export function useListing(sourceId: string, params: ListingParams) {
         setState((s) => ({ ...s, loading: false, loadingMore: false, error: err as ApiError }))
       }
     },
-    [sourceId, signature],
+    [sourceId, signature, params.enabled],
   )
 
   useEffect(() => {

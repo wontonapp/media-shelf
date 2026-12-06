@@ -1,3 +1,9 @@
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]!)
+}
+
 export function loginPage(error = '', next = ''): string {
   return `<!doctype html>
 <html lang="zh-CN">
@@ -50,12 +56,12 @@ export function loginPage(error = '', next = ''): string {
 </head>
 <body>
 <form method="post" action="/login">
-  ${next ? `<input type="hidden" name="next" value="${next.replace(/"/g, "&quot;")}">` : ''}
+  ${next ? `<input type="hidden" name="next" value="${escapeHtml(next)}">` : ''}
   <h1>架子</h1>
   <p>相册、文件、音乐、影视，都在这一个地方。</p>
   <label for="token">访问口令</label>
   <input id="token" name="token" type="password" autocomplete="current-password" autofocus required>
-  ${error ? `<div class="error">${error}</div>` : ''}
+  ${error ? `<div class="error">${escapeHtml(error)}</div>` : ''}
   <button type="submit">进去</button>
 </form>
 </body>

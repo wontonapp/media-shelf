@@ -20,8 +20,9 @@ function b64(value: string): string {
   return Buffer.from(value, 'utf8').toString('base64url')
 }
 
+/** Fields are length-independent once each is base64url-encoded. */
 function signingInput(purpose: string, sourceId: string, itemId: string, version: string, exp: number): string {
-  return `v1|${purpose}|${sourceId}|${itemId}|${version}|${exp}`
+  return `v2|${b64(purpose)}|${b64(sourceId)}|${b64(itemId)}|${b64(version)}|${exp}`
 }
 
 export interface Signer {

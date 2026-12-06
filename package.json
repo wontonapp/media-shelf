@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "npm run build -w @media-shelf/adapter-core && npm run build -w @media-shelf/web && npm run build -w @media-shelf/bff",
-    "dev": "npm run dev -w @media-shelf/bff & npm run dev -w @media-shelf/web",
+    "dev": "PORT=3761 npm run dev -w @media-shelf/bff & npm run dev -w @media-shelf/web",
     "typecheck": "tsc -b --pretty false && npm run typecheck -w @media-shelf/web",
     "lint": "eslint .",
     "test": "tsc -b && vitest run",
@@ -25,6 +25,7 @@
     "@types/node": "^22.19.2",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
+    "jsdom": "^29.1.1",
     "playwright": "^1.65.2",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.48.2",

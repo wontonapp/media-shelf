@@ -30,8 +30,8 @@ class RequestToken implements LuluTokenProvider {
 
 /**
  * Exchanges the caller's lulu identity for an audience-scoped app token
- * (`POST /api/auth/app-token`, design 6.2). Callers without an identity fall
- * back to the next provider in the chain.
+ * (`POST /api/auth/app-token`, design 6.2). Without an identity the caller
+ * decides whether a service token may stand in.
  */
 export class ExchangeToken implements LuluTokenProvider {
   private cached: { token: string; expiresAt: number } | null = null
@@ -65,45 +65,23 @@ export class ExchangeToken implements LuluTokenProvider {
   }
 }
 
-class ChainToken implements LuluTokenProvider {
-  constructor(private readonly parts: LuluTokenProvider[]) {}
-  async getToken() {
-    let last: unknown
-    for (const part of this.parts) {
-      try {
-        return await part.getToken()
-      } catch (err) {
-        last = err
-      }
-    }
-    throw last instanceof Error ? last : new MediaError(401, 'lulu_token_failed', '拿不到噜噜的令牌')
-  }
-  invalidate?(): void {
-    for (const part of this.parts) part.invalidate?.()
-  }
-}
-
-function tokenFor(config: Config, req: FastifyRequest): LuluTokenProvider {
-  const identity = req.headers['x-lulu-token']
-  const requestToken = typeof identity === 'string' && identity ? identity : null
+function tokenFor(config: Config, identity: string | null): LuluTokenProvider {
   if (!config.lulu) throw new MediaError(500, 'no_lulu', '没有配置噜噜来源')
 
   switch (config.lulu.tokenMode) {
     case 'request':
-      if (!requestToken) throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录')
-      return new RequestToken(requestToken)
-    case 'exchange': {
-      const parts: LuluTokenProvider[] = []
-      if (requestToken) parts.push(new ExchangeToken(config.lulu.url, config.lulu.audience, requestToken))
-      if (config.lulu.serviceToken) parts.push(new ServiceToken(config.lulu.serviceToken))
-      return new ChainToken(parts)
-    }
+      if (!identity) throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录')
+      return new RequestToken(identity)
+    case 'exchange':
+      if (identity) return new ExchangeToken(config.lulu.url, config.lulu.audience, identity)
+      if (config.lulu.serviceToken) return new ServiceToken(config.lulu.serviceToken)
+      throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录')
     default:
       return new ServiceToken(config.lulu.serviceToken)
   }
 }
 
-export type AdapterFor = (req: FastifyRequest, sourceId: string) => MediaSourceAdapter
+export type AdapterFor = (req: FastifyRequest, sourceId: string, identity?: string | null) => MediaSourceAdapter
 
 /**
  * The local source is shared; lulu adapters are rebuilt per request so they
@@ -120,7 +98,7 @@ export function sourceRegistry(config: Config, signer: Signer): AdapterFor {
       })
     : null
 
-  return function adapterFor(req: FastifyRequest, sourceId: string): MediaSourceAdapter {
+  return function adapterFor(req: FastifyRequest, sourceId: string, identity?: string | null): MediaSourceAdapter {
     if (sourceId === 'local' && local) return local
     if (sourceId === 'lulu' && config.lulu) {
       return new LuluFilesAdapter({
@@ -128,7 +106,8 @@ export function sourceRegistry(config: Config, signer: Signer): AdapterFor {
         label: config.lulu.label,
         baseUrl: config.lulu.url,
         urls: signer.urls,
-        tokens: tokenFor(config, req),
+        capabilities: { write: true },
+        tokens: tokenFor(config, identity ?? req.identity),
       })
     }
     throw new MediaError(404, 'source_not_found', '没有这个来源')

@@ -14,10 +14,12 @@
     "@fastify/multipart": "^9.3.0",
     "@fastify/static": "^8.3.0",
     "@media-shelf/adapter-core": "*",
+    "@napi-rs/canvas": "^1.2.1",
     "exifr": "^7.1.3",
     "fastify": "^5.6.2",
     "jose": "^6.1.3",
     "music-metadata": "^13.0.6",
+    "pdfjs-dist": "^6.5.438",
     "sharp": "^0.34.5"
   },
   "devDependencies": {

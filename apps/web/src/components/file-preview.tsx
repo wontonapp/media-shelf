@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { marked } from 'marked'
+import { renderMarkdown } from '../lib/markdown'
 import { ArrowUpRight, Download, X } from './icons'
 import type { MediaItem } from '@media-shelf/adapter-core'
 
@@ -33,7 +33,7 @@ export function FilePreview({
 
   const html = useMemo(() => {
     if (!text || !item.name.toLowerCase().endsWith('.md')) return null
-    return marked.parse(text.body, { async: false })
+    return renderMarkdown(text.body)
   }, [item.name, text])
 
   return (

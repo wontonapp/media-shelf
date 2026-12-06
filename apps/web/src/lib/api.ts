@@ -2,10 +2,20 @@ import type { MediaItem, PageResult, SourceCapabilities } from '@media-shelf/ada
 
 /** Token handed over by the lulu shell; empty when the app stands alone. */
 let luluTokenSafe = ''
+let luluReady: Promise<void> = Promise.resolve()
 let unauthorizedHandler: (() => void) | null = null
 
 export function setLuluToken(token: string): void {
   luluTokenSafe = token
+}
+
+/** Config must be fetched after the first shell token, or it would 401. */
+export function whenLuluReady(): Promise<void> {
+  return luluReady
+}
+
+export function trackLuluReady(ready: Promise<void>): void {
+  luluReady = ready
 }
 
 export function setUnauthorizedHandler(handler: () => void): void {
@@ -115,7 +125,8 @@ export async function upload(
   form.set('file', file)
   const xhr = new XMLHttpRequest()
   const done = Promise.withResolvers<MediaItem>()
-  xhr.open('POST', `/api/sources/${sourceId}/upload`)
+  const target = parentId ? `?parentId=${encodeURIComponent(parentId)}` : ''
+  xhr.open('POST', `/api/sources/${sourceId}/upload${target}`)
   if (luluTokenSafe) xhr.setRequestHeader('x-lulu-token', luluTokenSafe)
   xhr.upload.onprogress = (event) => {
     if (event.lengthComputable) onProgress?.(event.loaded / event.total)

@@ -6,7 +6,8 @@
 
 - `list` / `getItem`：返回 `MediaItem`。`id` 必须在来源内唯一且稳定，`path` 以 `/` 开头。分页用 `cursor`，不要一次全吐。
 - `openStream(id, range)`：返回可读流、总长度和 MIME。`range` 越界抛 `MediaError(416)`，id 不存在抛 `404`。
-- `getThumbnail?(item, size)`：来源自带缩略图时实现；返回原始字节即可，BFF 统一缩放和缓存。视频帧、音频封面、PDF 首页由 BFF 用 ffmpeg / pdftoppm 兜底。
+- `getThumbnail?(item, size)`：来源自带缩略图时实现；返回原始字节即可，BFF 统一缩放和缓存。视频帧、音频封面、PDF 首页由 BFF 用 ffmpeg / pdfjs 兜底。
+- `localPath?(id)`：来源就在本机时返回真实路径，BFF 可以直接把文件交给 ffmpeg/pdfjs，不用先拷贝。
 - `subtitles?` / `getSubtitle?`：外挂字幕。
 - `search?` / `upload?` / `mkdir?` / `rename?` / `remove?`：只有 `capabilities` 为真时前端才显示对应操作。
 - 所有方法接 `AbortSignal`，超时要真的中断上游请求。

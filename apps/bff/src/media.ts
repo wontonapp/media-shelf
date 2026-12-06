@@ -8,6 +8,7 @@ import type { Signer } from './sign.js'
 import { decodeSignedParams } from './sign.js'
 import { toVtt } from './subs.js'
 import type { ThumbnailService } from './thumbs.js'
+import type { TicketService } from './tickets.js'
 
 interface SignedParams {
   purpose: string
@@ -17,7 +18,12 @@ interface SignedParams {
   id: string
 }
 
+type MediaQuery = { v?: string; n?: string; r?: string; t?: string }
+type MediaRequest = FastifyRequest<{ Params: SignedParams; Querystring: MediaQuery }>
+
 const THUMB_PURPOSES: Record<string, ThumbSize> = { 'thumb-sm': 'sm', 'thumb-md': 'md', 'thumb-lg': 'lg' }
+/** Types a browser executes or parses as a document. */
+const ACTIVE_TYPES = new Set(['image/svg+xml', 'text/html', 'application/xhtml+xml', 'application/xml', 'text/xml'])
 
 function decodeName(query: { n?: string }): string {
   return typeof query.n === 'string' ? query.n : 'file'
@@ -30,11 +36,11 @@ function contentDisposition(kind: 'inline' | 'attachment', name: string): string
 
 export function registerMediaRoutes(
   app: FastifyInstance,
-  deps: { signer: Signer; adapterFor: AdapterFor; thumbs: ThumbnailService },
+  deps: { signer: Signer; adapterFor: AdapterFor; thumbs: ThumbnailService; tickets: TicketService },
 ): void {
   const signedUrl = '/m/:purpose/:exp/:sig/:sid/:id'
 
-  async function load(req: FastifyRequest<{ Params: SignedParams; Querystring: { v?: string; n?: string; r?: string } }>) {
+  async function load(req: MediaRequest) {
     const decoded = decodeSignedParams(req.params)
     if (!decoded) throw new MediaError(400, 'bad_signature', '链接坏了')
     const verified = deps.signer.verify({
@@ -48,12 +54,13 @@ export function registerMediaRoutes(
     if (!verified.ok) {
       throw new MediaError(verified.reason === 'expired' ? 410 : 403, verified.reason, verified.reason === 'expired' ? '链接过期了，刷新一下' : '链接对不上')
     }
-    const adapter = deps.adapterFor(req, decoded.sourceId)
+    const ticket = typeof req.query.t === 'string' ? deps.tickets.get(req.query.t, decoded.sourceId) : null
+    const adapter = deps.adapterFor(req, decoded.sourceId, ticket?.identity ?? req.identity)
     const item = await adapter.getItem(decoded.itemId)
     return { adapter, item, purpose: decoded.purpose }
   }
 
-  app.route<{ Params: SignedParams; Querystring: { v?: string; n?: string; r?: string } }>({
+  app.route<{ Params: SignedParams; Querystring: MediaQuery }>({
     method: ['GET', 'HEAD'],
     url: signedUrl,
     handler: async (req, reply) => {
@@ -67,42 +74,71 @@ export function registerMediaRoutes(
         const raw = await adapter.getSubtitle(item, ref)
         const body = toVtt(raw)
         const name = decodeName(req.query)
-        reply
+        return reply
           .header('content-type', 'text/vtt; charset=utf-8')
           .header('cache-control', 'private, max-age=3600')
+          .header('content-security-policy', 'sandbox')
           .header('content-disposition', contentDisposition('inline', name))
-        return reply.send(req.method === 'HEAD' ? undefined : body)
+          .send(req.method === 'HEAD' ? undefined : body)
       }
 
       if (item.kind === 'folder') throw new MediaError(400, 'not_a_file', '这是文件夹')
       const head = req.method === 'HEAD'
       const etag = `"${item.bytes.toString(16)}-${Math.round(item.updatedAt).toString(16)}"`
       const rangeHeader = req.headers.range
-      const opened = await adapter.openStream(
-        item.id,
-        rangeHeader ? parseRangeHeader(rangeHeader, item.bytes) : undefined,
-      )
+
+      let range: { start: number; end: number } | undefined
+      try {
+        range = rangeHeader ? parseRangeHeader(rangeHeader, item.bytes) : undefined
+      } catch (err) {
+        if (err instanceof MediaError && err.status === 416) {
+          return reply
+            .code(416)
+            .header('content-range', `bytes */${item.bytes}`)
+            .header('content-security-policy', 'sandbox')
+            .send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
+
+      if (req.headers['if-none-match'] === etag && !rangeHeader) {
+        return reply
+          .code(304)
+          .header('etag', etag)
+          .header('cache-control', 'private, max-age=300')
+          .header('content-security-policy', 'sandbox')
+          .send()
+      }
+
       const headers: Record<string, string | number> = {
         'accept-ranges': 'bytes',
         'cache-control': 'private, max-age=300',
-        'content-type': opened.mime,
+        'content-type': item.mime,
         etag,
-        'content-disposition': contentDisposition(purpose === 'download' ? 'attachment' : 'inline', item.name),
+        // A hostile file cannot script the shelf origin; active types additionally download.
+        'content-security-policy': 'sandbox',
+        'content-disposition': contentDisposition(
+          purpose === 'download' || ACTIVE_TYPES.has(item.mime) ? 'attachment' : 'inline',
+          item.name,
+        ),
       }
+
+      const opened = await adapter.openStream(item.id, range).catch((err) => {
+        if (err instanceof MediaError && err.status === 416) {
+          reply.header('content-range', `bytes */${item.bytes}`).header('content-security-policy', 'sandbox')
+        }
+        throw err
+      })
       if (opened.range) {
-        headers['content-range'] = `bytes ${opened.range.start}-${opened.range.end}/${opened.size}`
+        headers['content-range'] = `bytes ${opened.range.start}-${opened.range.end}/${opened.size ?? item.bytes}`
         headers['content-length'] = opened.range.end - opened.range.start + 1
         reply.code(206)
       } else if (opened.size !== null) {
         headers['content-length'] = opened.size
       }
-      if (req.headers['if-none-match'] === etag && !rangeHeader) {
-        reply.code(304).headers(headers)
-        return reply.send()
-      }
       reply.headers(headers)
       if (head) {
-        (opened.stream as unknown as Readable).destroy()
+        ;(opened.stream as unknown as Readable).destroy()
         return reply.send()
       }
       return reply.send(opened.stream)
@@ -135,6 +171,7 @@ function parseRangeHeader(header: string, size: number): { start: number; end: n
   if (!match) throw new MediaError(400, 'bad_range', 'Range 格式不对')
   const [, rawStart, rawEnd] = match
   if (rawStart === '' && rawEnd === '') throw new MediaError(400, 'bad_range', 'Range 格式不对')
+  if (size === 0) throw new MediaError(416, 'range_not_satisfiable', '文件是空的')
   if (rawStart === '') {
     const suffix = Number(rawEnd)
     if (!suffix) throw new MediaError(416, 'range_not_satisfiable', '范围不合法')

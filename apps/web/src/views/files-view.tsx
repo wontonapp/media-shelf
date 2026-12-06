@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useVirtualizer } from '@tanstack/react-virtual'
 
 import { ConfirmDialog, Dialog, PromptDialog } from '../components/dialog'
@@ -21,7 +21,8 @@ import {
   X,
 } from '../components/icons'
 import { FileIcon } from '../components/media'
-import { mkdir, remove, rename, upload } from '../lib/api'
+import { list as listItems, mkdir, remove, rename, search as searchItems, upload } from '../lib/api'
+import { resolveFolderPath } from '../lib/folders'
 import { formatBytes } from '../lib/format'
 import { useListing } from '../lib/use-listing'
 import { useSource } from '../lib/source'
@@ -29,6 +30,10 @@ import { useToast } from '../lib/toast'
 import type { MediaItem } from '@media-shelf/adapter-core'
 
 type Layout = 'list' | 'grid'
+interface NavState {
+  folderId?: string
+  trail?: Array<{ id: string; name: string }>
+}
 
 function decodePath(splat: string | undefined): string {
   if (!splat) return '/'
@@ -46,13 +51,14 @@ function encodePath(path: string): string {
 export function FilesView() {
   const params = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  const nav = location.state as NavState | null
   const path = decodePath(params['*'])
   const { sourceId, source } = useSource()
   const toast = useToast()
   const caps = source?.capabilities
   const [query, setQuery] = useState('')
   const [layout, setLayout] = useState<Layout>(() => (localStorage.getItem('shelf.layout') === 'grid' ? 'grid' : 'list'))
-  const listing = useListing(sourceId, { parentId: path, sortBy: 'name', sortOrder: 'asc', limit: 200 })
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const [progress, setProgress] = useState<{ name: string; value: number } | null>(null)
@@ -62,17 +68,85 @@ export function FilesView() {
   const [deleting, setDeleting] = useState<MediaItem | null>(null)
   const [newFolder, setNewFolder] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [folderId, setFolderId] = useState<string | null>(null)
+  const [trail, setTrail] = useState<Array<{ id: string; name: string }>>([])
+  const [resolving, setResolving] = useState(true)
+  const [resolveError, setResolveError] = useState<string | null>(null)
+  const [found, setFound] = useState<MediaItem[] | null>(null)
+  const [searchError, setSearchError] = useState<string | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  const folderParam = new URLSearchParams(location.search).get('folder')
+  const navId = path === '/' ? null : (nav?.folderId ?? folderParam)
+  const folder = navId ?? folderId
+  const trailShown = (path !== '/' && nav?.trail) || trail
+
+  const listing = useListing(sourceId, {
+    parentId: folder ?? undefined,
+    sortBy: 'name',
+    sortOrder: 'asc',
+    limit: 200,
+    enabled: !resolving && !resolveError,
+    refresh,
+  })
+
+  useEffect(() => {
+    if (!sourceId) return
+    let alive = true
+    setResolving(true)
+    setResolveError(null)
+    if (path === '/') {
+      setFolderId(null)
+      setTrail([])
+      setResolving(false)
+      return
+    }
+    if (navId) {
+      setFolderId(navId)
+      setResolving(false)
+      if (nav?.trail) setTrail(nav.trail)
+    }
+    resolveFolderPath({ list: (parentId) => listItems(sourceId, { parentId: parentId ?? undefined, limit: 500 }) }, path)
+      .then((chain) => {
+        if (!alive) return
+        if (chain) setTrail(chain)
+        else if (!navId) setResolveError('这个文件夹不在了，回全部文件看看。')
+        else return
+        setFolderId(chain!.at(-1)!.id)
+      })
+      .catch((err: Error) => alive && setResolveError(err.message))
+      .finally(() => alive && setResolving(false))
+    return () => {
+      alive = false
+    }
+  }, [navId, nav?.trail, path, sourceId])
+
+  useEffect(() => {
+    const needle = query.trim()
+    setSearchError(null)
+    if (!caps?.search || needle.length < 2) {
+      setFound(null)
+      return
+    }
+    let alive = true
+    const timer = window.setTimeout(() => {
+      searchItems(sourceId, needle)
+        .then((res) => alive && setFound(res.items))
+        .catch((err: Error) => alive && setSearchError(err.message))
+    }, 250)
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+  }, [caps?.search, query, sourceId])
 
   const items = useMemo(() => {
-    const base = query.trim()
-      ? listing.items.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()))
-      : listing.items
+    const base = found ?? listing.items
     return [...base].sort((a, b) => {
       if (a.kind === 'folder' && b.kind !== 'folder') return -1
       if (b.kind === 'folder' && a.kind !== 'folder') return 1
       return a.name.localeCompare(b.name, 'zh')
     })
-  }, [listing.items, query])
+  }, [found, listing.items])
 
   const virtualizer = useVirtualizer({
     count: layout === 'list' ? items.length : 0,
@@ -83,14 +157,20 @@ export function FilesView() {
 
   const crumbs = useMemo(() => {
     let acc = ''
-    return path
-      .split('/')
-      .filter(Boolean)
-      .map((part) => {
-        acc += '/' + part
-        return { label: part, to: `/files/${encodePath(acc)}` }
-      })
-  }, [path])
+    return trailShown.map((part, index) => {
+      acc += '/' + part.name
+      return {
+        label: part.name,
+        to: `/files/${encodePath(acc)}${part.id ? `?folder=${encodeURIComponent(part.id)}` : ''}`,
+        state: { folderId: part.id, trail: trailShown.slice(0, index + 1) } satisfies NavState,
+      }
+    })
+  }, [trailShown])
+
+  const openFolder = (item: MediaItem) =>
+    navigate(`/files/${encodePath(item.path)}?folder=${encodeURIComponent(item.id)}`, {
+      state: { folderId: item.id, trail: [...trailShown, { id: item.id, name: item.name }] } satisfies NavState,
+    })
 
   const setLayoutAndStore = (next: Layout) => {
     localStorage.setItem('shelf.layout', next)
@@ -102,19 +182,20 @@ export function FilesView() {
       for (const file of Array.from(files)) {
         setProgress({ name: file.name, value: 0 })
         try {
-          await upload(sourceId, path === '/' ? null : path, file, (value) => setProgress({ name: file.name, value }))
+          await upload(sourceId, new URLSearchParams(window.location.search).get('folder') ?? folder, file, (value) => setProgress({ name: file.name, value }))
           toast(`已上传 ${file.name}`)
         } catch (err) {
           toast((err as Error).message, 'error')
         }
       }
       setProgress(null)
-      listing.retry()
+      setRefresh((value) => value + 1)
     },
-    [listing, path, sourceId, toast],
+    [folder, sourceId, toast],
   )
 
   if (!sourceId) return <RowsSkeleton />
+  if (resolveError) return <ErrorBox error={new Error(resolveError) as never} onRetry={() => window.location.reload()} />
   if (listing.error && !listing.items.length) return <ErrorBox error={listing.error} onRetry={listing.retry} />
 
   const row = (item: MediaItem) => (
@@ -159,7 +240,7 @@ export function FilesView() {
             {crumbs.map((crumb) => (
               <span key={crumb.to} className="flex min-w-0 items-center gap-0.5">
                 <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                <Link to={crumb.to} className="max-w-[8rem] truncate rounded px-1 hover:bg-accent md:max-w-none">
+                <Link to={crumb.to} state={crumb.state} className="max-w-[8rem] truncate rounded px-1 hover:bg-accent md:max-w-none">
                   {crumb.label}
                 </Link>
               </span>
@@ -184,7 +265,7 @@ export function FilesView() {
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="搜索"
                 className="w-full min-w-0 bg-transparent text-sm outline-none md:w-40"
-                aria-label="搜索当前列表"
+                aria-label="搜索全部文件"
               />
               {query && (
                 <button type="button" onClick={() => setQuery('')} aria-label="清空搜索">
@@ -235,13 +316,14 @@ export function FilesView() {
       )}
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-1 py-1 md:px-4">
-        {listing.loading && !items.length && <RowsSkeleton />}
-        {!listing.loading && !items.length && (
+        {(resolving || listing.loading) && !items.length && <RowsSkeleton />}
+        {searchError && <p className="px-3 py-2 text-sm text-[var(--destructive)]">{searchError}</p>}
+        {!resolving && !listing.loading && !items.length && (
           <EmptyState
             icon={<Upload className="size-8" />}
             title={query ? '这里没有匹配的' : '这个文件夹是空的'}
             hint={
-              query
+              found
                 ? '换个字试试，或者清空搜索。'
                 : caps?.write
                   ? '把文件拖进来，或者点上面的「上传」。'
@@ -264,7 +346,7 @@ export function FilesView() {
                     type="button"
                     className="flex min-w-0 flex-1 items-center rounded-md px-2 py-2 text-left hover:bg-accent"
                     onClick={() => {
-                      if (item.kind === 'folder') navigate(`/files/${encodePath(item.path)}`)
+                      if (item.kind === 'folder') openFolder(item)
                       else setPreview(item)
                     }}
                   >
@@ -290,7 +372,7 @@ export function FilesView() {
                 type="button"
                 className="flex flex-col items-center gap-2 rounded-lg p-3 text-center hover:bg-accent"
                 onClick={() => {
-                  if (item.kind === 'folder') navigate(`/files/${encodePath(item.path)}`)
+                  if (item.kind === 'folder') openFolder(item)
                   else setPreview(item)
                 }}
               >
@@ -300,7 +382,7 @@ export function FilesView() {
             ))}
           </div>
         )}
-        <Sentinel onHit={listing.loadMore} enabled={!listing.done && !query} />
+        <Sentinel onHit={listing.loadMore} enabled={!listing.done && !found} />
       </div>
 
       {dragging && (
@@ -319,7 +401,7 @@ export function FilesView() {
               type="button"
               className="btn btn-ghost justify-start"
               onClick={() => {
-                if (menu) navigate(`/files/${encodePath(menu.path)}`)
+                if (menu) openFolder(menu)
                 setMenu(null)
               }}
             >
@@ -370,7 +452,7 @@ export function FilesView() {
           try {
             await rename(sourceId, renaming.id, name)
             setRenaming(null)
-            listing.retry()
+            setRefresh((value) => value + 1)
             toast('改好了')
           } catch (err) {
             toast((err as Error).message, 'error')
@@ -388,7 +470,7 @@ export function FilesView() {
           try {
             await remove(sourceId, deleting.id)
             setDeleting(null)
-            listing.retry()
+            setRefresh((value) => value + 1)
             toast('删掉了')
           } catch (err) {
             toast((err as Error).message, 'error')
@@ -405,9 +487,9 @@ export function FilesView() {
         onCancel={() => setNewFolder(false)}
         onSubmit={async (name) => {
           try {
-            await mkdir(sourceId, path === '/' ? null : path, name)
+            await mkdir(sourceId, new URLSearchParams(window.location.search).get('folder') ?? folder, name)
             setNewFolder(false)
-            listing.retry()
+            setRefresh((value) => value + 1)
           } catch (err) {
             toast((err as Error).message, 'error')
           }

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-import { setLuluToken } from './api'
+import { setLuluToken, trackLuluReady } from './api'
 
 type ThemeListener = (mode: 'light' | 'dark') => void
 
@@ -44,10 +44,11 @@ export function useZing(onTheme: (mode: 'light' | 'dark') => void): void {
         setLuluToken(await auth.getToken())
         if (alive) timer = window.setTimeout(pull, REFRESH_MS)
       } catch {
-        /* the shell will retry on the next tick */
+        // Keep trying: the shell may still be booting.
+        if (alive) timer = window.setTimeout(pull, 5_000)
       }
     }
-    void pull()
+    trackLuluReady(pull())
 
     return () => {
       alive = false

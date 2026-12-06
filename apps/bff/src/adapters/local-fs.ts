@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
-import { createReadStream } from 'node:fs'
-import { mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -66,7 +66,7 @@ async function probeDuration(file: string): Promise<number | undefined> {
   const { promise, resolve } = Promise.withResolvers<number | undefined>()
   execFile(
     'ffprobe',
-    ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file],
+    ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-threads', '2', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', file],
     { timeout: 10_000 },
     (err, stdout) => {
       const value = Number(stdout.trim())
@@ -76,12 +76,17 @@ async function probeDuration(file: string): Promise<number | undefined> {
   return promise
 }
 
+function ioCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : undefined
+}
+
 export class LocalFsAdapter implements MediaSourceAdapter {
   readonly type = 'local-fs' as const
   readonly id: string
   readonly label: string
   readonly capabilities: SourceCapabilities
   private readonly root: string
+  private readonly rootReal: Promise<string>
   private readonly urls: MediaUrls
   private readonly cache = new Map<string, CacheEntry>()
 
@@ -90,14 +95,16 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     this.id = opts.id
     this.label = opts.label
     this.root = resolve(opts.root)
+    this.rootReal = realpath(this.root)
     this.urls = opts.urls
   }
 
   async healthCheck(): Promise<{ ok: boolean; message?: string }> {
     try {
-      const s = await stat(this.root)
+      const root = await this.rootReal
+      const s = await stat(root)
       if (!s.isDirectory()) return { ok: false, message: '挂载的不是目录' }
-      await readdir(this.root)
+      await readdir(root)
       return { ok: true }
     } catch (err) {
       return { ok: false, message: (err as Error).message }
@@ -105,21 +112,17 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   }
 
   async list(opts: ListOptions = {}): Promise<PageResult<MediaItem>> {
+    const root = await this.rootReal
     const parentId = this.normaliseId(opts.parentId ?? '/')
-    const parentAbs = await this.resolve(parentId)
+    const parentAbs = parentId === '/' ? root : await this.resolve(parentId)
     const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500)
 
     const files = opts.recursive
-      ? (await this.walk(parentAbs, MAX_WALK)).map((abs) => ({ abs, rel: this.relOf(abs) }))
-      : (await readdir(parentAbs, { withFileTypes: true })).map((d) => ({
-          abs: join(parentAbs, d.name),
-          rel: joinPath(parentId, d.name),
-        }))
+      ? await this.entriesOf(await this.walk(root, MAX_WALK))
+      : await this.directEntries(parentAbs, parentId)
 
     const kinds = opts.kinds?.length ? new Set(opts.kinds) : null
-    const items = await mapLimit(files, 8, (entry) =>
-      this.toItem(entry.abs, entry.rel).catch(() => null),
-    )
+    const items = await mapLimit(files, 8, (entry) => this.toItem(entry.abs, entry.rel).catch(() => null))
     const filtered = items
       .filter((i): i is MediaItem => i !== null)
       .filter((i) => !kinds || kinds.has(i.kind))
@@ -137,7 +140,11 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   }
 
   async getItem(id: string): Promise<MediaItem> {
-    const abs = await this.resolve(id)
+    if (this.normaliseId(id) === '/') {
+      const root = await this.rootReal
+      return this.toItem(root, '/')
+    }
+    const abs = await this.physical(id)
     return this.toItem(abs, this.normaliseId(id))
   }
 
@@ -151,7 +158,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   }
 
   async openStream(id: string, range?: { start: number; end?: number }): Promise<ByteStream> {
-    const abs = await this.resolve(id)
+    const abs = await this.physical(id)
     const s = await stat(abs)
     if (!s.isFile()) throw new MediaError(400, 'not_a_file', '文件夹不能直接播放')
     const mime = mimeOf(basename(abs))
@@ -165,41 +172,61 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     return { stream, size: s.size, mime, range: { start: range.start, end } }
   }
 
+  /** Local files can be handed to ffmpeg directly instead of being spooled. */
+  async localPath(id: string): Promise<string | null> {
+    try {
+      return await this.physical(id)
+    } catch {
+      return null
+    }
+  }
+
   async getThumbnail(item: MediaItem, _size: ThumbSize): Promise<Thumbnail | null> {
     if (item.kind !== 'image' || item.bytes > IMAGE_LIMIT) return null
-    const abs = await this.resolve(item.id)
+    const abs = await this.physical(item.id)
     const bytes = await readFile(abs)
     return { bytes, mime: item.mime, version: `${item.bytes}-${item.updatedAt}` }
   }
 
   async subtitles(item: MediaItem): Promise<Array<{ label: string; lang: string; name: string; id: string }>> {
     if (item.kind !== 'video') return []
-    const dirAbs = dirname(await this.resolve(item.id))
+    const dirAbs = dirname(await this.physical(item.id))
     const stem = basename(item.name, extname(item.name))
     const entries = await readdir(dirAbs).catch(() => [] as string[])
-    return entries
-      .filter((name) => !!SUB_EXT[extname(name).toLowerCase()] && name.startsWith(stem))
-      .slice(0, 12)
-      .map((name) => {
-        const tail = name.slice(stem.length + 1)
-        const lang = tail.includes('.') ? tail.split('.').at(-2)! : 'und'
-        return {
-          label: LANG_LABEL[lang] ?? tail,
-          lang,
-          name,
-          id: this.relOf(join(dirAbs, name)),
-        }
-      })
+    const root = await this.rootReal
+    return (
+      await Promise.all(
+        entries
+          .filter((name) => {
+            if (!SUB_EXT[extname(name).toLowerCase()]) return false
+            const base = basename(name, extname(name))
+            return base === stem || base.startsWith(stem + '.')
+          })
+          .slice(0, 12)
+          .map(async (name) => {
+            const tail = name.slice(stem.length + 1)
+            const lang = tail.includes('.') ? tail.split('.').at(-2)! : 'und'
+            return {
+              label: LANG_LABEL[lang] ?? tail,
+              lang,
+              name,
+              id: '/' + relative(root, join(dirAbs, name)).split(sep).join('/'),
+            }
+          }),
+      )
+    )
   }
 
   async search(query: string, opts: Omit<ListOptions, 'parentId' | 'cursor'> = {}): Promise<PageResult<MediaItem>> {
     const needle = query.trim().toLowerCase()
     if (!needle) return { items: [] }
     const limit = Math.min(opts.limit ?? 100, 500)
-    const all = await this.walk(this.root, MAX_WALK)
+    const root = await this.rootReal
+    const all = await this.walk(root, MAX_WALK)
     const matches = all.filter((abs) => basename(abs).toLowerCase().includes(needle)).slice(0, 500)
+    const entries = await this.entriesOf(matches)
     const items = (
-      await mapLimit(matches, 8, (abs) => this.toItem(abs, this.relOf(abs)).catch(() => null))
+      await mapLimit(entries, 8, (entry) => this.toItem(entry.abs, entry.rel).catch(() => null))
     ).filter((i): i is MediaItem => i !== null)
     return { items: items.slice(0, limit), total: items.length }
   }
@@ -209,56 +236,105 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     file: { stream: NodeJS.ReadableStream; filename: string; mime: string },
   ): Promise<MediaItem> {
     const parent = this.normaliseId(parentId ?? '/')
-    const parentAbs = await this.resolve(parent)
-    const name = assertSafeName(file.filename)
+    const parentAbs = parent === '/' ? await this.rootReal : await this.resolve(parent)
+    this.readonly()
+    const name = this.safeName(file.filename)
     const dest = join(parentAbs, name)
-    await this.assertFree(dest)
     const temp = join(parentAbs, `.shelf-${randomBytes(6).toString('hex')}.part`)
     const handle = await open(temp, 'w')
     try {
       await pipeline(file.stream, handle.createWriteStream())
+      await handle.close().catch(() => {})
     } catch (err) {
       await handle.close().catch(() => {})
       await rm(temp, { force: true })
       throw err
     }
-    await rename(temp, dest)
+    try {
+      // `link` refuses to overwrite, so two concurrent uploads cannot clobber.
+      await link(temp, dest)
+      await unlink(temp)
+    } catch (err) {
+      const code = ioCode(err)
+      if (code === 'EEXIST') {
+        await rm(temp, { force: true })
+        throw new MediaError(409, 'exists', '同名文件已存在')
+      }
+      if (code === 'EXDEV') {
+        await copyFile(temp, dest, constants.COPYFILE_EXCL).then(
+          () => undefined,
+          async (copyErr) => {
+            await rm(temp, { force: true })
+            if (ioCode(copyErr) === 'EEXIST') throw new MediaError(409, 'exists', '同名文件已存在')
+            throw copyErr
+          },
+        )
+      } else {
+        await rm(temp, { force: true })
+        throw err
+      }
+    }
     return this.toItem(dest, joinPath(parent, name))
   }
 
   async mkdir(parentId: string | null, name: string): Promise<MediaItem> {
+    this.readonly()
     const parent = this.normaliseId(parentId ?? '/')
-    const parentAbs = await this.resolve(parent)
-    const safe = assertSafeName(name)
+    const parentAbs = parent === '/' ? await this.rootReal : await this.resolve(parent)
+    const safe = this.safeName(name)
     const dest = join(parentAbs, safe)
-    await this.assertFree(dest)
-    await mkdir(dest)
+    try {
+      await mkdir(dest)
+    } catch (err) {
+      if (ioCode(err) === 'EEXIST') throw new MediaError(409, 'exists', '同名文件已存在')
+      throw err
+    }
     return this.toItem(dest, joinPath(parent, safe))
   }
 
   async getSubtitle(item: MediaItem, ref: string): Promise<string> {
+    if (this.normaliseId(item.id) === '/') throw new MediaError(400, 'root_item', '这是来源根目录')
     const info = await this.subtitles(item)
     if (!info.some((s) => s.id === ref || s.name === ref)) {
       throw new MediaError(404, 'not_found', '字幕不见了')
     }
-    const abs = await this.resolve(ref)
+    const abs = await this.physical(ref)
     const s = await stat(abs)
     if (s.size > 5 * 1024 * 1024) throw new MediaError(413, 'too_large', '字幕文件太大')
     return readFile(abs, 'utf8')
   }
 
   async rename(id: string, newName: string): Promise<MediaItem> {
-    const abs = await this.resolve(id)
-    const safe = assertSafeName(newName)
-    const dest = join(dirname(abs), safe)
-    if (dest !== abs) await this.assertFree(dest)
-    await rename(abs, dest)
+    this.readonly()
+    const { parent, name } = await this.parentPath(id)
+    const source = join(parent, name)
+    const safe = this.safeName(newName)
+    const dest = join(parent, safe)
+    if (dest !== source) await this.assertFree(dest)
+    await rename(source, dest)
     const parentRel = dirname(this.normaliseId(id))
     return this.toItem(dest, joinPath(parentRel, safe))
   }
 
   async remove(id: string): Promise<void> {
-    await rm(await this.resolve(id), { recursive: true })
+    this.readonly()
+    const { parent, name } = await this.parentPath(id)
+    const abs = join(parent, name)
+    const s = await lstat(abs).catch(() => {
+      throw new MediaError(404, 'not_found', '文件不见了')
+    })
+    if (s.isDirectory()) await rm(abs, { recursive: true })
+    else await unlink(abs)
+  }
+
+  private readonly(): void {
+    if (!this.capabilities.write) throw new MediaError(403, 'read_only', '这个来源只能看')
+  }
+
+  private safeName(name: string): string {
+    const safe = assertSafeName(name)
+    if (safe.startsWith('.shelf-')) throw new MediaError(400, 'invalid_name', '名字不能用 .shelf- 开头')
+    return safe
   }
 
   private normaliseId(id: string): string {
@@ -266,8 +342,53 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     return id.startsWith('/') ? id : `/${id}`
   }
 
-  private relOf(abs: string): string {
-    return '/' + relative(this.root, abs).split(sep).join('/')
+  private async relOf(abs: string): Promise<string> {
+    return '/' + relative(await this.rootReal, abs).split(sep).join('/')
+  }
+
+  private async entriesOf(paths: string[]): Promise<Array<{ abs: string; rel: string }>> {
+    return Promise.all(paths.map(async (abs) => ({ abs, rel: await this.relOf(abs) })))
+  }
+
+  private async directEntries(parentAbs: string, parentId: string): Promise<Array<{ abs: string; rel: string }>> {
+    const entries = await readdir(parentAbs, { withFileTypes: true })
+    const out: Array<{ abs: string; rel: string }> = []
+    for (const entry of entries) {
+      if (entry.name.startsWith('.shelf-')) continue
+      const abs = join(parentAbs, entry.name)
+      if (entry.isSymbolicLink() && !(await this.inside(abs))) continue
+      out.push({ abs, rel: joinPath(parentId, entry.name) })
+    }
+    return out
+  }
+
+  private async physical(id: string): Promise<string> {
+    const { parent } = await this.parentPath(id)
+    const abs = join(parent, basename(this.normaliseId(id)))
+    if (!(await this.inside(abs))) throw new MediaError(400, 'outside_root', '符号链接指向了根目录之外')
+    return abs
+  }
+
+  /** Resolves the containing folder, so a symlink's own name survives. */
+  private async parentPath(id: string): Promise<{ parent: string; name: string }> {
+    const normalised = this.normaliseId(id)
+    if (normalised === '/') throw new MediaError(400, 'root_item', '这是来源根目录，不能改名或删除')
+    const parent = await this.resolve(dirname(normalised))
+    return { parent, name: basename(normalised) }
+  }
+
+  private async inside(abs: string): Promise<boolean> {
+    let s
+    try {
+      s = await lstat(abs)
+    } catch {
+      throw new MediaError(404, 'not_found', '文件不见了')
+    }
+    if (!s.isSymbolicLink()) return true
+    const real = await realpath(abs).catch(() => null)
+    if (!real) return false
+    const root = await this.rootReal
+    return real === root || real.startsWith(root + sep)
   }
 
   private async resolve(id: string): Promise<string> {
@@ -276,14 +397,14 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     if (target !== this.root && !target.startsWith(this.root + sep)) {
       throw new MediaError(400, 'outside_root', '越过了来源根目录')
     }
+    const root = await this.rootReal
     let real: string
     try {
       real = await realpath(target)
     } catch {
       throw new MediaError(404, 'not_found', '文件不见了')
     }
-    const realRoot = await realpath(this.root)
-    if (real !== realRoot && !real.startsWith(realRoot + sep)) {
+    if (real !== root && !real.startsWith(root + sep)) {
       throw new MediaError(400, 'outside_root', '符号链接指向了根目录之外')
     }
     return real
@@ -385,12 +506,23 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   private async walk(root: string, cap: number): Promise<string[]> {
     const out: string[] = []
     const queue = [root]
+    const seen = new Set<string>()
     while (queue.length && out.length < cap) {
       const dir = queue.shift()!
+      const real = await realpath(dir).catch(() => null)
+      if (!real || seen.has(real)) continue
+      seen.add(real)
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
       for (const entry of entries) {
         if (entry.name.startsWith('.shelf-')) continue
         const abs = join(dir, entry.name)
+        if (entry.isSymbolicLink()) {
+          if (!(await this.inside(abs))) continue
+          const target = await stat(abs).catch(() => null)
+          if (target?.isDirectory()) queue.push(abs)
+          else if (target) out.push(abs)
+          continue
+        }
         if (entry.isDirectory()) queue.push(abs)
         else out.push(abs)
         if (out.length >= cap) break
@@ -401,7 +533,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
 
   private async assertFree(dest: string): Promise<void> {
     try {
-      await stat(dest)
+      await lstat(dest)
       throw new MediaError(409, 'exists', '同名文件已存在')
     } catch (err) {
       if (err instanceof MediaError) throw err

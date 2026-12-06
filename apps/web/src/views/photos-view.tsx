@@ -301,21 +301,23 @@ export function PhotosView() {
           >
             <Download className="size-4" aria-hidden /> 下载
           </button>
-          <button
-            type="button"
-            className="btn h-9 min-h-9 px-3 text-[13px]"
-            disabled={!picked.size}
-            onClick={async () => {
-              let failed = 0
-              for (const item of pickedItems) await remove(sourceId, item.id).catch(() => (failed += 1))
-              setPicked(new Set())
-              setSelecting(false)
-              listing.retry()
-              toast(failed ? `有 ${failed} 张没删掉` : '删掉了', failed ? 'error' : 'ok')
-            }}
-          >
-            <Trash className="size-4" aria-hidden /> 删除
-          </button>
+          {source?.capabilities.write && (
+            <button
+              type="button"
+              className="btn h-9 min-h-9 px-3 text-[13px]"
+              disabled={!picked.size}
+              onClick={async () => {
+                let failed = 0
+                for (const item of pickedItems) await remove(sourceId, item.id).catch(() => (failed += 1))
+                setPicked(new Set())
+                setSelecting(false)
+                listing.retry()
+                toast(failed ? `有 ${failed} 张没删掉` : '删掉了', failed ? 'error' : 'ok')
+              }}
+            >
+              <Trash className="size-4" aria-hidden /> 删除
+            </button>
+          )}
         </div>
       )}
 

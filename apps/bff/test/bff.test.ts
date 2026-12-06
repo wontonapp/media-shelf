@@ -24,6 +24,7 @@ async function setup(over: Record<string, string> = {}): Promise<void> {
     MEDIA_ROOT: root,
     DATA_DIR: join(root, '.data'),
     SIGNING_SECRET: 'test-secret-test-secret-test-secret',
+    AUTH_MODE: 'none',
     ...over,
   })
   signer = createSigner(config.signingSecret, '')
@@ -245,12 +246,12 @@ describe('auth', () => {
 
 describe('config', () => {
   it('refuses to start without a source', () => {
-    expect(() => loadConfig({ SIGNING_SECRET: 'x' })).toThrow(/来源/)
+    expect(() => loadConfig({ SIGNING_SECRET: 'x'.repeat(32), AUTH_MODE: 'none' })).toThrow(/来源/)
   })
   it('refuses token mode without a token', () => {
     expect(() => loadConfig({ MEDIA_ROOT: root, AUTH_MODE: 'token' })).toThrow(/AUTH_TOKEN/)
   })
   it('refuses service mode without a service token', () => {
-    expect(() => loadConfig({ LULU_URL: 'http://127.0.0.1:9' })).toThrow(/LULU_SERVICE_TOKEN/)
+    expect(() => loadConfig({ LULU_URL: 'http://127.0.0.1:9', AUTH_MODE: 'none' })).toThrow(/LULU_SERVICE_TOKEN/)
   })
 })

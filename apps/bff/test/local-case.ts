@@ -74,7 +74,7 @@ export async function localCase(): Promise<ContractCase> {
   }
 
   return {
-    adapter: new LocalFsAdapter({ id: 'local', label: '测试', root, urls: testUrls }),
+    adapter: new LocalFsAdapter({ id: 'local', label: '测试', root, urls: testUrls, capabilities: { write: true } }),
     seed,
     cleanup: () => rm(root, { recursive: true, force: true }),
   }
