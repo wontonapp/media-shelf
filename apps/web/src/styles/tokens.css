@@ -1,0 +1,234 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/geist';
+
+/* Same family as 噜噜: cool grey surfaces, charcoal ink, one warm accent that
+   only marks live work (playing, uploading). */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.625rem;
+  --background: oklch(0.972 0.003 262);
+  --foreground: oklch(0.21 0.008 262);
+  --card: oklch(0.995 0.002 262);
+  --primary: oklch(0.235 0.009 262);
+  --primary-foreground: oklch(0.985 0.002 262);
+  --secondary: oklch(0.938 0.005 262);
+  --secondary-foreground: oklch(0.24 0.009 262);
+  --muted: oklch(0.948 0.004 262);
+  --muted-foreground: oklch(0.5 0.012 262);
+  --accent: oklch(0.93 0.006 262);
+  --destructive: oklch(0.55 0.2 18);
+  --border: oklch(0.905 0.006 262);
+  --input: oklch(0.87 0.008 262);
+  --ring: oklch(0.45 0.014 262);
+  --seal: oklch(0.575 0.165 47);
+  --seal-soft: oklch(0.575 0.165 47 / 0.12);
+  --ok: oklch(0.56 0.11 155);
+  --warn: oklch(0.6 0.13 84);
+  --overlay: oklch(0.21 0.01 262 / 0.3);
+  --elev-1: 0 1px 2px oklch(0.21 0.01 262 / 0.05), 0 4px 14px -4px oklch(0.21 0.01 262 / 0.08);
+  --elev-2: 0 4px 12px oklch(0.21 0.01 262 / 0.06), 0 20px 44px -10px oklch(0.21 0.01 262 / 0.14);
+  --tabbar: oklch(0.98 0.003 262 / 0.88);
+  color-scheme: light;
+}
+
+.dark {
+  --background: oklch(0.205 0.006 262);
+  --foreground: oklch(0.93 0.004 262);
+  --card: oklch(0.248 0.007 262);
+  --primary: oklch(0.93 0.004 262);
+  --primary-foreground: oklch(0.2 0.007 262);
+  --secondary: oklch(0.278 0.008 262);
+  --secondary-foreground: oklch(0.93 0.004 262);
+  --muted: oklch(0.232 0.007 262);
+  --muted-foreground: oklch(0.69 0.01 262);
+  --accent: oklch(0.305 0.009 262);
+  --destructive: oklch(0.68 0.18 18);
+  --border: oklch(0.32 0.008 262);
+  --input: oklch(0.38 0.009 262);
+  --ring: oklch(0.72 0.012 262);
+  --seal: oklch(0.75 0.145 52);
+  --seal-soft: oklch(0.75 0.145 52 / 0.16);
+  --ok: oklch(0.72 0.115 155);
+  --warn: oklch(0.8 0.125 90);
+  --overlay: oklch(0.1 0.005 262 / 0.6);
+  --elev-1: 0 2px 8px oklch(0 0 0 / 0.4), 0 8px 20px -6px oklch(0 0 0 / 0.45);
+  --elev-2: 0 10px 28px oklch(0 0 0 / 0.45), 0 24px 56px -12px oklch(0 0 0 / 0.6);
+  --tabbar: oklch(0.22 0.006 262 / 0.9);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: 'Geist Variable', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-weight-bold: 600;
+  --radius-xs: 0.25rem;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 6px);
+  --shadow-sm: var(--elev-1);
+  --shadow-lg: var(--elev-2);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-seal: var(--seal);
+  --color-seal-soft: var(--seal-soft);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-overlay: var(--overlay);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklch, var(--ring) 50%, transparent);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: 'ss01', 'cv11';
+    font-variant-numeric: tabular-nums;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--seal-soft);
+  }
+  button {
+    touch-action: manipulation;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-sm font-semibold transition-colors select-none;
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .btn:active {
+    transform: translateY(0.5px);
+  }
+  .btn-secondary {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--foreground);
+  }
+  .btn-ghost:hover {
+    background: var(--accent);
+  }
+  .btn-danger {
+    background: var(--destructive);
+    color: oklch(0.99 0 0);
+  }
+  .icon-btn {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-md transition-colors;
+    color: var(--muted-foreground);
+  }
+  .icon-btn:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+  .icon-btn[aria-pressed='true'] {
+    color: var(--seal);
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+  .field {
+    @apply w-full rounded-md border px-3 py-2.5 text-base;
+    background: transparent;
+    border-color: var(--input);
+  }
+  .chip {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium;
+    border-color: var(--border);
+    color: var(--muted-foreground);
+  }
+  .chip[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: var(--primary);
+  }
+  .skeleton {
+    background: linear-gradient(90deg, var(--muted), var(--accent), var(--muted));
+    background-size: 200% 100%;
+    animation: shimmer 1.4s linear infinite;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 0.24s var(--ease-out-soft) both;
+}
+
+/* Lightbox/ArtPlayer sit above the app chrome. */
+.yarl__root {
+  --yarl__color_backdrop: oklch(0.15 0.005 262 / 0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

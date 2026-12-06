@@ -1,0 +1,7 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/adapter-core" },
+    { "path": "apps/bff" }
+  ]
+}

@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.dev-media
+.dev-data
+data
+shots
+.git
+*.log
+.env
+**/*.tsbuildinfo
+*.tsbuildinfo

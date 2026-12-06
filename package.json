@@ -1,0 +1,33 @@
+{
+  "name": "media-shelf",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm run build -w @media-shelf/adapter-core && npm run build -w @media-shelf/web && npm run build -w @media-shelf/bff",
+    "dev": "npm run dev -w @media-shelf/bff & npm run dev -w @media-shelf/web",
+    "typecheck": "tsc -b --pretty false && npm run typecheck -w @media-shelf/web",
+    "lint": "eslint .",
+    "test": "tsc -b && vitest run",
+    "start": "node apps/bff/dist/server.js",
+    "smoke:ui": "node scripts/ui-smoke.mjs",
+    "fps": "node scripts/fps.mjs",
+    "shots": "node scripts/shoot.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.19.2",
+    "eslint": "^9.39.1",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "playwright": "^1.65.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.2",
+    "vitest": "^3.2.4"
+  }
+}
