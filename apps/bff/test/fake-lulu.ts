@@ -162,7 +162,7 @@ export async function startFakeLulu(): Promise<FakeLulu> {
     if (url.pathname === '/api/auth/app-token') {
       if ((req.headers.authorization ?? '') !== `Bearer ${IDENTITY}` && !claimsOf(req)) return json(res, 401, { error: 'unauthorized' })
       const body = JSON.parse((await readBody(req)).toString() || '{}') as { audience?: string }
-      return json(res, 200, { token: issueAppToken(body.audience ?? AUDIENCE), expiresIn: 900 })
+      return json(res, 200, { token: issueAppToken(body.audience ?? AUDIENCE, { jti: randomUUID() }), expiresIn: 900 })
     }
     if (!authorised(req)) return json(res, 401, { error: 'unauthorized' })
 
