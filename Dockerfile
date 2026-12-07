@@ -27,15 +27,15 @@ RUN apt-get update \
     esac \
  && base=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest \
  && curl -fsSL --retry 5 --retry-all-errors "$base/checksums.sha256" -o /tmp/checksums.sha256 \
- && curl -fsSL --retry 5 --retry-all-errors "$base/$asset" -o /tmp/ffmpeg.tar.xz \
+ && curl -fsSL --retry 5 --retry-all-errors "$base/$asset" -o "/tmp/$asset" \
  && grep -q " $asset$" /tmp/checksums.sha256 \
  && (cd /tmp && sha256sum --ignore-missing -c checksums.sha256) \
  && mkdir -p /opt/ffmpeg \
- && tar -xJf /tmp/ffmpeg.tar.xz --strip-components=1 -C /opt/ffmpeg \
+ && tar -xJf "/tmp/$asset" --strip-components=1 -C /opt/ffmpeg \
  && ln -s /opt/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg \
  && ln -s /opt/ffmpeg/bin/ffprobe /usr/local/bin/ffprobe \
  && rm -rf /opt/ffmpeg/doc /opt/ffmpeg/bin/ffplay \
- && rm /tmp/ffmpeg.tar.xz /tmp/checksums.sha256 \
+ && rm "/tmp/$asset" /tmp/checksums.sha256 \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /data \
  && chown node:node /data

@@ -41,7 +41,7 @@ jobs:
           base=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest
           asset=ffmpeg-n8.1-latest-linuxarm64-lgpl-8.1.tar.xz
           curl -fsSL "$base/checksums.sha256" -o /tmp/checksums.sha256
-          curl -fsSL "$base/$asset" -o /tmp/ffmpeg.tar.xz
+          curl -fsSL "$base/$asset" -o "/tmp/$asset"
           grep -q " $asset$" /tmp/checksums.sha256
           (cd /tmp && sha256sum --ignore-missing -c checksums.sha256)
 
