@@ -1,0 +1,34 @@
+{
+  "name": "@media-shelf/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@media-shelf/adapter-core": "*",
+    "@tanstack/react-virtual": "^3.14.32",
+    "artplayer": "^5.4.0",
+    "clsx": "^2.1.1",
+    "dompurify": "^3.5.1",
+    "kubai-icons-react": "^0.21.1",
+    "marked": "^18.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "yet-another-react-lightbox": "^3.33.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.2",
+    "tailwindcss": "^4.3.5",
+    "vite": "^7.3.0",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

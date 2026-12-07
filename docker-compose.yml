@@ -1,0 +1,27 @@
+services:
+  shelf:
+    build: .
+    image: media-shelf:local
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    ports:
+      - '${PORT:-3760}:3760'
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      MEDIA_ROOT: /media
+      PORT: 3760
+      NODE_ENV: production
+    healthcheck:
+      start_period: 20s
+    tmpfs:
+      - /tmp
+    volumes:
+      - '${MEDIA_DIR:-./media}:/media'
+      - shelf-data:/data
+
+volumes:
+  shelf-data:
