@@ -208,10 +208,40 @@ describe('user tickets', () => {
     expect(bogus.statusCode).toBe(401)
     expect((bogus.json() as { error: string }).error).toBe('ticket_expired')
 
-    const expired = h.app.tickets.issue('someone', 'lulu', 1000)!
-    await new Promise((resolve) => setTimeout(resolve, 1100))
-    const stale = await h.app.inject({ url: `${url}?t=${expired}` })
+    const identity = fake.issueAppToken('media-shelf')
+    const live = h.app.tickets.issue(identity, 'lulu', 1500)!
+    expect((await h.app.inject({ url: `${url}?t=${live}` })).statusCode).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 1600))
+    const stale = await h.app.inject({ url: `${url}?t=${live}` })
     expect(stale.statusCode).toBe(401)
     expect((stale.json() as { error: string }).error).toBe('ticket_expired')
+  })
+
+  it('keeps exchange caches apart for two users', async () => {
+    h = await startApp({ LULU_URL: fake.url, LULU_TOKEN_MODE: 'exchange' })
+    const a = fake.issueAppToken('media-shelf', { sub: 'user-a' })
+    const b = fake.issueAppToken('media-shelf', { sub: 'user-b' })
+    const urlFor = async (identity: string) => {
+      const page = await h.app.inject({
+        url: '/api/sources/lulu/items?limit=5',
+        headers: { 'x-lulu-token': identity },
+      })
+      expect(page.statusCode).toBe(200)
+      return page.json<{ items: Array<{ kind: string; streamUrl?: string }> }>().items.find((i) => i.kind !== 'folder')!
+        .streamUrl!
+    }
+    const urlA = await urlFor(a)
+    const urlB = await urlFor(b)
+    expect((await h.app.inject({ url: urlA })).statusCode).toBe(200)
+    const authA = fake.requests.at(-1)?.auth
+    expect((await h.app.inject({ url: urlB })).statusCode).toBe(200)
+    const authB = fake.requests.at(-1)?.auth
+    expect(authA).not.toBe(authB)
+    expect(authA?.startsWith('Bearer ey')).toBe(true)
+    expect(authB?.startsWith('Bearer ey')).toBe(true)
+    for (const identity of [a, b]) {
+      const exchanges = fake.requests.filter((r) => r.path === '/api/auth/app-token' && r.auth === `Bearer ${identity}`)
+      expect(exchanges).toHaveLength(1)
+    }
   })
 })

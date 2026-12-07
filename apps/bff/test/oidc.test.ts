@@ -86,6 +86,9 @@ describe('oidc login', () => {
     h = await start({ AUTH_TOKEN: 'open-sesame' })
     const login = await h.app.inject({ method: 'POST', url: '/login', payload: { token: 'open-sesame' } })
     expect(login.statusCode).toBe(401)
+    expect(
+      (await h.app.inject({ url: '/api/config', headers: { authorization: 'Bearer open-sesame' } })).statusCode,
+    ).toBe(401)
 
     const now = String(Date.now())
     const signed = createHmac('sha256', h.config.signingSecret).update(`session|${now}`).digest('base64url').slice(0, 32)
