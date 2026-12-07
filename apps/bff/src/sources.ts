@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { MediaError, type MediaSourceAdapter } from '@media-shelf/adapter-core'
 import type { FastifyRequest } from 'fastify'
 
@@ -65,7 +67,11 @@ export class ExchangeToken implements LuluTokenProvider {
   }
 }
 
-function tokenFor(config: Config, identity: string | null): LuluTokenProvider {
+function tokenFor(
+  config: Config,
+  identity: string | null,
+  exchangeFor: (identity: string) => ExchangeToken,
+): LuluTokenProvider {
   if (!config.lulu) throw new MediaError(500, 'no_lulu', '没有配置噜噜来源')
 
   switch (config.lulu.tokenMode) {
@@ -73,28 +79,11 @@ function tokenFor(config: Config, identity: string | null): LuluTokenProvider {
       if (!identity) throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录')
       return new RequestToken(identity)
     case 'exchange':
-      if (identity) return exchangeFor(config, identity)
+      if (identity) return exchangeFor(identity)
       throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录，或刷新页面')
     default:
       return new ServiceToken(config.lulu.serviceToken)
   }
-}
-
-// One exchanger per identity so a folder of thumbnails mints one app token, not one per tile.
-const exchanges = new Map<string, { provider: ExchangeToken; at: number }>()
-const EXCHANGE_CACHE_MS = 10 * 60_000
-
-function exchangeFor(config: Config, identity: string): ExchangeToken {
-  const key = `${config.lulu?.url ?? ''}|${identity}`
-  const hit = exchanges.get(key)
-  if (hit && Date.now() - hit.at < EXCHANGE_CACHE_MS) return hit.provider
-  const provider = new ExchangeToken(config.lulu!.url, config.lulu!.audience, identity)
-  exchanges.set(key, { provider, at: Date.now() })
-  if (exchanges.size > 500) {
-    const oldest = exchanges.keys().next().value
-    if (oldest !== undefined) exchanges.delete(oldest)
-  }
-  return provider
 }
 
 export type AdapterFor = (req: FastifyRequest, sourceId: string, identity?: string | null) => MediaSourceAdapter
@@ -104,6 +93,23 @@ export type AdapterFor = (req: FastifyRequest, sourceId: string, identity?: stri
  * carry the caller's token.
  */
 export function sourceRegistry(config: Config, signer: Signer): AdapterFor {
+  // One exchanger per user and audience so a folder of thumbnails mints one app token.
+  const exchanges = new Map<string, { provider: ExchangeToken; at: number }>()
+  const exchangeFor = (identity: string): ExchangeToken => {
+    const key = createHash('sha256')
+      .update(`${config.lulu?.url ?? ''}|${config.lulu?.audience ?? ''}|${identity}`)
+      .digest('hex')
+    const hit = exchanges.get(key)
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.provider
+    const provider = new ExchangeToken(config.lulu!.url, config.lulu!.audience, identity)
+    exchanges.set(key, { provider, at: Date.now() })
+    if (exchanges.size > 500) {
+      const oldest = exchanges.keys().next().value
+      if (oldest !== undefined) exchanges.delete(oldest)
+    }
+    return provider
+  }
+
   const local = config.mediaRoot
     ? new LocalFsAdapter({
         id: 'local',
@@ -123,7 +129,7 @@ export function sourceRegistry(config: Config, signer: Signer): AdapterFor {
         baseUrl: config.lulu.url,
         urls: signer.urls,
         capabilities: { write: true },
-        tokens: tokenFor(config, identity ?? req.identity),
+        tokens: tokenFor(config, identity ?? req.identity, exchangeFor),
       })
     }
     throw new MediaError(404, 'source_not_found', '没有这个来源')

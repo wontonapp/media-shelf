@@ -1,7 +1,11 @@
+import { existsSync } from 'node:fs'
 import { createHmac, generateKeyPairSync } from 'node:crypto'
+
+import { join } from 'node:path'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
+import { WEB_DIST } from '../src/server'
 import { startFakeLulu, type FakeLulu } from './fake-lulu'
 import { startApp, type Harness } from './harness'
 
@@ -74,8 +78,8 @@ describe('oidc login', () => {
   it('401s API calls without any token but still serves the shell', async () => {
     h = await start()
     expect((await h.app.inject({ url: '/api/config' })).statusCode).toBe(401)
-    // CI runs the tests before `npm run build`, so the web dist may be absent.
-    expect([200, 404]).toContain((await h.app.inject({ url: '/photos' })).statusCode)
+    const shell = (await h.app.inject({ url: '/photos' })).statusCode
+    expect(shell).toBe(existsSync(join(WEB_DIST, 'index.html')) ? 200 : 404)
   })
 
   it('ignores a leftover AUTH_TOKEN and its cookie', async () => {
@@ -83,10 +87,12 @@ describe('oidc login', () => {
     const login = await h.app.inject({ method: 'POST', url: '/login', payload: { token: 'open-sesame' } })
     expect(login.statusCode).toBe(401)
 
-    const signed = createHmac('sha256', h.config.signingSecret).update('session|123').digest('base64url').slice(0, 32)
-    const cookie = `shelf_session=123.${signed}`
+    const now = String(Date.now())
+    const signed = createHmac('sha256', h.config.signingSecret).update(`session|${now}`).digest('base64url').slice(0, 32)
+    const cookie = `shelf_session=${now}.${signed}`
     expect((await h.app.inject({ url: '/api/config', headers: { cookie } })).statusCode).toBe(401)
-    expect([200, 404]).toContain((await h.app.inject({ url: '/photos', headers: { cookie } })).statusCode)
+    const shell = (await h.app.inject({ url: '/photos', headers: { cookie } })).statusCode
+    expect(shell).toBe(existsSync(join(WEB_DIST, 'index.html')) ? 200 : 404)
   })
 
   it('loads media tags through a ticket, without headers', async () => {

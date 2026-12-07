@@ -379,7 +379,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     const parent = await this.resolve(dirname(normalised))
     const abs = join(parent, name)
     const root = await this.rootReal()
-    if (abs !== root && !abs.startsWith(root + sep)) throw new MediaError(400, 'outside_root', '越过了来源根目录')
+    if (!abs.startsWith(root + sep)) throw new MediaError(400, 'outside_root', '越过了来源根目录')
     return { parent, name }
   }
 

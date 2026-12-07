@@ -122,7 +122,7 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
   }
 
   async getSubtitle(item: MediaItem, ref: string): Promise<string> {
-    const absolute = /^https?:\/\//.test(ref)
+    const absolute = /^https?:\/\//i.test(ref)
     if (absolute && (!this.sameOrigin(ref) || !item.videoMeta?.subtitles?.some((track) => track.url === ref))) {
       throw new MediaError(400, 'bad_subtitle', '字幕必须是同源且在条目的字幕列表里')
     }
@@ -131,7 +131,7 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
     return res.text()
   }
 
-  /** Same-origin refs get the bearer; anything else must stand on its own. */
+  /** Same-origin requests carry the bearer; cross-origin ones are not sent at all. */
   private sameOrigin(url: string): boolean {
     try {
       return new URL(url).origin === new URL(this.base).origin

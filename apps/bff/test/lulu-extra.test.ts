@@ -204,7 +204,14 @@ describe('user tickets', () => {
     const media = await h.app.inject({ url })
     expect(media.statusCode).toBe(401)
 
-    const bogus = await h.app.inject({ url: `${url}&t=bogus` })
+    const bogus = await h.app.inject({ url: `${url}?t=bogus` })
     expect(bogus.statusCode).toBe(401)
+    expect((bogus.json() as { error: string }).error).toBe('ticket_expired')
+
+    const expired = h.app.tickets.issue('someone', 'lulu', 1000)!
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    const stale = await h.app.inject({ url: `${url}?t=${expired}` })
+    expect(stale.statusCode).toBe(401)
+    expect((stale.json() as { error: string }).error).toBe('ticket_expired')
   })
 })

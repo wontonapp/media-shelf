@@ -29,6 +29,7 @@ export async function build(config: Config = loadConfig()) {
   const adapterFor = sourceRegistry(config, signer)
   const thumbs = new ThumbnailService(config.dataDir, config.thumbMaxSourceMb)
   const tickets = new TicketService()
+  app.decorate('tickets', tickets)
   await thumbs.init()
 
   await app.register(cookie)
@@ -85,6 +86,12 @@ export async function build(config: Config = loadConfig()) {
   }
 
   return app
+}
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    tickets: TicketService
+  }
 }
 
 async function main(): Promise<void> {
