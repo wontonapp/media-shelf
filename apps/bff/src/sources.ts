@@ -73,12 +73,28 @@ function tokenFor(config: Config, identity: string | null): LuluTokenProvider {
       if (!identity) throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录')
       return new RequestToken(identity)
     case 'exchange':
-      if (identity) return new ExchangeToken(config.lulu.url, config.lulu.audience, identity)
-      if (config.lulu.serviceToken) return new ServiceToken(config.lulu.serviceToken)
-      throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录')
+      if (identity) return exchangeFor(config, identity)
+      throw new MediaError(401, 'lulu_identity_missing', '先在噜噜里登录，或刷新页面')
     default:
       return new ServiceToken(config.lulu.serviceToken)
   }
+}
+
+// One exchanger per identity so a folder of thumbnails mints one app token, not one per tile.
+const exchanges = new Map<string, { provider: ExchangeToken; at: number }>()
+const EXCHANGE_CACHE_MS = 10 * 60_000
+
+function exchangeFor(config: Config, identity: string): ExchangeToken {
+  const key = `${config.lulu?.url ?? ''}|${identity}`
+  const hit = exchanges.get(key)
+  if (hit && Date.now() - hit.at < EXCHANGE_CACHE_MS) return hit.provider
+  const provider = new ExchangeToken(config.lulu!.url, config.lulu!.audience, identity)
+  exchanges.set(key, { provider, at: Date.now() })
+  if (exchanges.size > 500) {
+    const oldest = exchanges.keys().next().value
+    if (oldest !== undefined) exchanges.delete(oldest)
+  }
+  return provider
 }
 
 export type AdapterFor = (req: FastifyRequest, sourceId: string, identity?: string | null) => MediaSourceAdapter

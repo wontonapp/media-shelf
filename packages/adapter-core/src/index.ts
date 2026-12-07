@@ -301,6 +301,7 @@ export function parseRange(
   if (!match) return null
   const [, rawStart, rawEnd] = match
   if (rawStart === '' && rawEnd === '') return null
+  if (size <= 0) return null
   if (rawStart === '') {
     const suffix = Number(rawEnd)
     if (suffix === 0) return null

@@ -86,7 +86,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   readonly label: string
   readonly capabilities: SourceCapabilities
   private readonly root: string
-  private readonly rootReal: Promise<string>
+  private rootRealCache: string | null = null
   private readonly urls: MediaUrls
   private readonly cache = new Map<string, CacheEntry>()
 
@@ -95,13 +95,12 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     this.id = opts.id
     this.label = opts.label
     this.root = resolve(opts.root)
-    this.rootReal = realpath(this.root)
     this.urls = opts.urls
   }
 
   async healthCheck(): Promise<{ ok: boolean; message?: string }> {
     try {
-      const root = await this.rootReal
+      const root = await this.rootReal()
       const s = await stat(root)
       if (!s.isDirectory()) return { ok: false, message: '挂载的不是目录' }
       await readdir(root)
@@ -112,13 +111,13 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   }
 
   async list(opts: ListOptions = {}): Promise<PageResult<MediaItem>> {
-    const root = await this.rootReal
+    const root = await this.rootReal()
     const parentId = this.normaliseId(opts.parentId ?? '/')
     const parentAbs = parentId === '/' ? root : await this.resolve(parentId)
     const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500)
 
     const files = opts.recursive
-      ? await this.entriesOf(await this.walk(root, MAX_WALK))
+      ? await this.entriesOf(await this.walk(parentAbs, MAX_WALK))
       : await this.directEntries(parentAbs, parentId)
 
     const kinds = opts.kinds?.length ? new Set(opts.kinds) : null
@@ -141,7 +140,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
 
   async getItem(id: string): Promise<MediaItem> {
     if (this.normaliseId(id) === '/') {
-      const root = await this.rootReal
+      const root = await this.rootReal()
       return this.toItem(root, '/')
     }
     const abs = await this.physical(id)
@@ -193,7 +192,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     const dirAbs = dirname(await this.physical(item.id))
     const stem = basename(item.name, extname(item.name))
     const entries = await readdir(dirAbs).catch(() => [] as string[])
-    const root = await this.rootReal
+    const root = await this.rootReal()
     return (
       await Promise.all(
         entries
@@ -221,7 +220,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     const needle = query.trim().toLowerCase()
     if (!needle) return { items: [] }
     const limit = Math.min(opts.limit ?? 100, 500)
-    const root = await this.rootReal
+    const root = await this.rootReal()
     const all = await this.walk(root, MAX_WALK)
     const matches = all.filter((abs) => basename(abs).toLowerCase().includes(needle)).slice(0, 500)
     const entries = await this.entriesOf(matches)
@@ -235,9 +234,9 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     parentId: string | null,
     file: { stream: NodeJS.ReadableStream; filename: string; mime: string },
   ): Promise<MediaItem> {
-    const parent = this.normaliseId(parentId ?? '/')
-    const parentAbs = parent === '/' ? await this.rootReal : await this.resolve(parent)
     this.readonly()
+    const parent = this.normaliseId(parentId ?? '/')
+    const parentAbs = parent === '/' ? await this.rootReal() : await this.resolve(parent)
     const name = this.safeName(file.filename)
     const dest = join(parentAbs, name)
     const temp = join(parentAbs, `.shelf-${randomBytes(6).toString('hex')}.part`)
@@ -262,7 +261,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
       }
       if (code === 'EXDEV') {
         await copyFile(temp, dest, constants.COPYFILE_EXCL).then(
-          () => undefined,
+          () => unlink(temp),
           async (copyErr) => {
             await rm(temp, { force: true })
             if (ioCode(copyErr) === 'EEXIST') throw new MediaError(409, 'exists', '同名文件已存在')
@@ -280,7 +279,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   async mkdir(parentId: string | null, name: string): Promise<MediaItem> {
     this.readonly()
     const parent = this.normaliseId(parentId ?? '/')
-    const parentAbs = parent === '/' ? await this.rootReal : await this.resolve(parent)
+    const parentAbs = parent === '/' ? await this.rootReal() : await this.resolve(parent)
     const safe = this.safeName(name)
     const dest = join(parentAbs, safe)
     try {
@@ -308,6 +307,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     this.readonly()
     const { parent, name } = await this.parentPath(id)
     const source = join(parent, name)
+    if (!(await this.inside(source))) throw new MediaError(400, 'outside_root', '符号链接指向了根目录之外')
     const safe = this.safeName(newName)
     const dest = join(parent, safe)
     if (dest !== source) await this.assertFree(dest)
@@ -343,7 +343,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   }
 
   private async relOf(abs: string): Promise<string> {
-    return '/' + relative(await this.rootReal, abs).split(sep).join('/')
+    return '/' + relative(await this.rootReal(), abs).split(sep).join('/')
   }
 
   private async entriesOf(paths: string[]): Promise<Array<{ abs: string; rel: string }>> {
@@ -372,9 +372,21 @@ export class LocalFsAdapter implements MediaSourceAdapter {
   /** Resolves the containing folder, so a symlink's own name survives. */
   private async parentPath(id: string): Promise<{ parent: string; name: string }> {
     const normalised = this.normaliseId(id)
-    if (normalised === '/') throw new MediaError(400, 'root_item', '这是来源根目录，不能改名或删除')
+    const name = basename(normalised)
+    if (normalised === '/' || name === '' || name === '.' || name === '..') {
+      throw new MediaError(400, 'root_item', '这是来源根目录，不能改名或删除')
+    }
     const parent = await this.resolve(dirname(normalised))
-    return { parent, name: basename(normalised) }
+    const abs = join(parent, name)
+    const root = await this.rootReal()
+    if (abs !== root && !abs.startsWith(root + sep)) throw new MediaError(400, 'outside_root', '越过了来源根目录')
+    return { parent, name }
+  }
+
+  private async rootReal(): Promise<string> {
+    if (this.rootRealCache) return this.rootRealCache
+    this.rootRealCache = await realpath(this.root)
+    return this.rootRealCache
   }
 
   private async inside(abs: string): Promise<boolean> {
@@ -384,10 +396,10 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     } catch {
       throw new MediaError(404, 'not_found', '文件不见了')
     }
-    if (!s.isSymbolicLink()) return true
+    const root = await this.rootReal()
+    if (!s.isSymbolicLink()) return abs === root || abs.startsWith(root + sep)
     const real = await realpath(abs).catch(() => null)
     if (!real) return false
-    const root = await this.rootReal
     return real === root || real.startsWith(root + sep)
   }
 
@@ -397,7 +409,7 @@ export class LocalFsAdapter implements MediaSourceAdapter {
     if (target !== this.root && !target.startsWith(this.root + sep)) {
       throw new MediaError(400, 'outside_root', '越过了来源根目录')
     }
-    const root = await this.rootReal
+    const root = await this.rootReal()
     let real: string
     try {
       real = await realpath(target)

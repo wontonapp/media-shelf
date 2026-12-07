@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { startApp, type Harness } from './harness'
@@ -95,17 +96,6 @@ describe('upload framing', () => {
 })
 
 describe('pdf thumbnails', () => {
-  function xref(pdf: string): string {
-    const offsets: number[] = []
-    for (let i = 0; i < pdf.length; ) {
-      if (pdf.startsWith('obj', i - 1)) offsets.push(i - 1)
-      i = pdf.indexOf('endobj', i) + (pdf.startsWith('endobj', i) ? 6 : 1)
-      if (i <= 0) break
-    }
-    const body = pdf.replace(/^%PDF-1\.4\n/, '')
-    return body
-  }
-
   it('renders the first page of a pdf', async () => {
     h = await startApp()
     const pdf = [
@@ -116,12 +106,38 @@ describe('pdf thumbnails', () => {
       'trailer<</Root 1 0 R/Size 4>>',
       '%%EOF',
     ].join('\n')
-    void xref
     await writeFile(join(h.root, 'page.pdf'), pdf)
     const res = await h.app.inject({ url: h.signer.urls.thumb('local', '/page.pdf', 'sm', 'v1') })
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toBe('image/jpeg')
     expect(res.rawPayload.length).toBeGreaterThan(300)
+  })
+
+  it('renders an extremely tall page without a giant canvas', async () => {
+    h = await startApp()
+    const pdf = [
+      '%PDF-1.4',
+      '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
+      '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj',
+      '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 10 1000000]>>endobj',
+      'trailer<</Root 1 0 R/Size 4>>',
+      '%%EOF',
+    ].join('\n')
+    await writeFile(join(h.root, 'tall.pdf'), pdf)
+    const res = await h.app.inject({ url: h.signer.urls.thumb('local', '/tall.pdf', 'sm', 'v1') })
+    expect(res.statusCode).toBe(200)
+    const meta = await sharp(res.rawPayload).metadata()
+    expect(meta.height).toBeLessThanOrEqual(2560)
+  })
+
+  it('keeps pdf viewer-friendly headers', async () => {
+    h = await startApp()
+    const pdf = ['%PDF-1.4', '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj', '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj', '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj', 'trailer<</Root 1 0 R/Size 4>>', '%%EOF'].join('\n')
+    await writeFile(join(h.root, 'view.pdf'), pdf)
+    const res = await h.app.inject({ url: h.signer.sign('stream', 'local', '/view.pdf') })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-disposition']).toContain('inline')
+    expect(res.headers['content-security-policy']).toBeUndefined()
   })
 
   it('404s a broken pdf instead of failing the request', async () => {

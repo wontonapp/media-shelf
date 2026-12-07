@@ -76,6 +76,21 @@ export function registerAuth(app: FastifyInstance, config: Config): void {
     }
   }
 
+  function lockWait(key: string): number | null {
+    const failure = failures.get(key)
+    if (!failure || failure.until <= Date.now() || failure.count < FAIL_LIMIT) return null
+    return Math.ceil((failure.until - Date.now()) / 1000)
+  }
+
+  function recordFailure(key: string): void {
+    const now = Date.now()
+    const record = failures.get(key)
+    const next = record && record.until > now ? record : { count: 0, until: now + FAIL_WINDOW_MS }
+    next.count += 1
+    failures.set(key, next)
+    if (failures.size > 10_000) failures.clear()
+  }
+
   app.addHook('preHandler', async (req: FastifyRequest, reply: FastifyReply) => {
     const bearer = bearerOf(req)
     const luluToken = headerString(req.headers['x-lulu-token'])
@@ -105,10 +120,21 @@ export function registerAuth(app: FastifyInstance, config: Config): void {
       return
     }
 
-    if (bearer && config.authMode === 'token' && constantEqual(bearer, config.authToken)) {
-      req.session = true
+    if (bearer && config.authMode === 'token') {
+      const wait = lockWait(req.ip)
+      if (wait) {
+        return req.url.startsWith('/api/')
+          ? reply.code(429).header('retry-after', String(wait)).send({ error: 'too_many', message: '试得太多，歇一会儿再来' })
+          : reply.code(429).header('retry-after', String(wait)).type('text/html; charset=utf-8').send(loginPage('试得太多，歇一会儿再来。'))
+      }
+      if (constantEqual(bearer, config.authToken)) {
+        req.session = true
+        failures.delete(req.ip)
+      } else {
+        recordFailure(req.ip)
+      }
     }
-    if (!req.session) {
+    if (!req.session && config.authMode === 'token') {
       const cookie = req.cookies[COOKIE]
       const [issuedAt, sig] = cookie?.split('.') ?? []
       const age = Date.now() - Number(issuedAt)
@@ -140,25 +166,20 @@ export function registerAuth(app: FastifyInstance, config: Config): void {
     const token = typeof body.token === 'string' ? body.token : ''
     const next = safeNext(body.next)
     const key = req.ip
-    const now = Date.now()
-    const failure = failures.get(key)
-
-    if (failure && failure.until > now && failure.count >= FAIL_LIMIT) {
+    const wait = lockWait(key)
+    if (wait) {
       return reply
         .code(429)
-        .header('retry-after', String(Math.ceil((failure.until - now) / 1000)))
+        .header('retry-after', String(wait))
         .type('text/html; charset=utf-8')
         .send(loginPage('试得太多，歇一会儿再来。', next ?? ''))
     }
 
-    if (!config.authToken) {
+    if (config.authMode !== 'token' || !config.authToken) {
       return reply.code(401).type('text/html; charset=utf-8').send(loginPage('这个实例由噜噜登录，请从噜噜里打开。', next ?? ''))
     }
     if (!token || !constantEqual(token, config.authToken)) {
-      const record = failure && failure.until > now ? failure : { count: 0, until: now + FAIL_WINDOW_MS }
-      record.count += 1
-      failures.set(key, record)
-      if (failures.size > 10_000) failures.clear()
+      recordFailure(key)
       return reply.code(401).type('text/html; charset=utf-8').send(loginPage('口令不对，回去再试一次。', next ?? ''))
     }
 

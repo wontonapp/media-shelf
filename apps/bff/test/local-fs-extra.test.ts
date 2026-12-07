@@ -38,6 +38,28 @@ describe('root protection', () => {
   })
 })
 
+describe('recursive listing', () => {
+  it('walks only the requested folder', async () => {
+    const { root, source } = await adapter()
+    await mkdir(join(root, 'album'))
+    await writeFile(join(root, 'album', 'inside.txt'), 'x')
+    await writeFile(join(root, 'outside.txt'), 'y')
+    const page = await source.list({ parentId: '/album', recursive: true, limit: 100 })
+    expect(page.items.map((item) => item.id)).toEqual(['/album/inside.txt'])
+  })
+})
+
+describe('root mount', () => {
+  it('reports missing instead of crashing and recovers later', async () => {
+    const root = join(await mkdtemp(join(tmpdir(), 'shelf-extra-')), 'not-yet')
+    made.push(root)
+    const source = new LocalFsAdapter({ id: 'local', label: 'x', root, urls: testUrls })
+    expect((await source.healthCheck()).ok).toBe(false)
+    await mkdir(root)
+    expect((await source.healthCheck()).ok).toBe(true)
+  })
+})
+
 describe('search', () => {
   it('finds by name', async () => {
     const { root, source } = await adapter()

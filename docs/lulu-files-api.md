@@ -81,7 +81,7 @@ interface FileItem {
 
 `nextCursor` 有值就表示还有下一页，原样传回。`total` 可省。
 
-`videoMeta.subtitles[].url` 可以是完整 URL，也可以只是同目录下的文件名/引用；后者由 `subtitle` 接口解析。完整 URL 只有和 `LULU_URL` 同源时才带 `Authorization`，其它来源必须公开可取；重定向按失败处理，不跟随。
+`videoMeta.subtitles[].url` 可以是完整 URL，也可以只是同目录下的文件名/引用；后者由 `subtitle` 接口解析。完整 URL 必须和 `LULU_URL` 同源**并且**出现在该条目的 `videoMeta.subtitles` 里，跨源一律 `400`（BFF 不代抓外链）；重定向按失败处理，不跟随。
 
 ## 错误
 

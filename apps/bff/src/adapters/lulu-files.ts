@@ -123,8 +123,8 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
 
   async getSubtitle(item: MediaItem, ref: string): Promise<string> {
     const absolute = /^https?:\/\//.test(ref)
-    if (absolute && !this.sameOrigin(ref) && !item.videoMeta?.subtitles?.some((track) => track.url === ref)) {
-      throw new MediaError(400, 'bad_subtitle', '这个字幕地址不在条目的字幕列表里')
+    if (absolute && (!this.sameOrigin(ref) || !item.videoMeta?.subtitles?.some((track) => track.url === ref))) {
+      throw new MediaError(400, 'bad_subtitle', '字幕必须是同源且在条目的字幕列表里')
     }
     const url = absolute ? ref : `${this.base}/api/files/${encodeURIComponent(item.id)}/subtitle/${encodeURIComponent(ref)}`
     const res = await this.requestAbsolute(url)
@@ -162,7 +162,7 @@ export class LuluFilesAdapter implements MediaSourceAdapter {
     const name = assertSafeName(file.filename).replace(/["\\\r\n]/g, '_')
     const prologue = Buffer.from(
       `--${boundary}\r\nContent-Disposition: form-data; name="parentId"\r\n\r\n${parentId ?? ''}\r\n` +
-        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${file.mime}\r\n\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${file.mime.replace(/[\r\n]/g, ' ').trim()}\r\n\r\n`,
     )
     const epilogue = Buffer.from(`\r\n--${boundary}--\r\n`)
     const body = (incoming: NodeJS.ReadableStream) =>

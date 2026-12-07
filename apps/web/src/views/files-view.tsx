@@ -123,7 +123,7 @@ export function FilesView() {
   useEffect(() => {
     const needle = query.trim()
     setSearchError(null)
-    if (!caps?.search || needle.length < 2) {
+    if (!caps?.search || needle.length === 0) {
       setFound(null)
       return
     }
@@ -167,10 +167,12 @@ export function FilesView() {
     })
   }, [trailShown])
 
-  const openFolder = (item: MediaItem) =>
+  const openFolder = (item: MediaItem) => {
+    setQuery('')
     navigate(`/files/${encodePath(item.path)}?folder=${encodeURIComponent(item.id)}`, {
       state: { folderId: item.id, trail: [...trailShown, { id: item.id, name: item.name }] } satisfies NavState,
     })
+  }
 
   const setLayoutAndStore = (next: Layout) => {
     localStorage.setItem('shelf.layout', next)

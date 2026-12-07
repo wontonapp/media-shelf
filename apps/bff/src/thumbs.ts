@@ -173,7 +173,7 @@ export class ThumbnailService {
       const doc = await task.promise
       const page = await doc.getPage(1)
       const natural = page.getViewport({ scale: 1 })
-      const viewport = page.getViewport({ scale: Math.min(2, PDF_WIDTH / natural.width) })
+      const viewport = page.getViewport({ scale: Math.min(2, PDF_WIDTH / Math.max(natural.width, natural.height)) })
       const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
       await page.render({ canvas: canvas as never, canvasContext: canvas.getContext('2d') as never, viewport }).promise
       await writeFile(out, await canvas.encode('png'))

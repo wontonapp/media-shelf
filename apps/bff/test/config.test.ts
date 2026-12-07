@@ -77,7 +77,7 @@ describe('config safety', () => {
     expect(ok.oidc?.audience).toBe('media-shelf')
   })
 
-  it('does not make OAuth endpoints public by prefix', async () => {
+  it('does not trust X-Forwarded-Proto by default', async () => {
     const root = await mediaRoot()
     const config = loadConfig({ MEDIA_ROOT: root, AUTH_MODE: 'none' })
     expect(config.trustProxy).toBe(false)

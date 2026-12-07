@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream'
 import { MediaError, type MediaItem, type MediaSourceAdapter, type ThumbSize } from '@media-shelf/adapter-core'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
+import type { Config } from './config.js'
 import type { AdapterFor } from './sources.js'
 import type { Signer } from './sign.js'
 import { decodeSignedParams } from './sign.js'
@@ -36,7 +37,7 @@ function contentDisposition(kind: 'inline' | 'attachment', name: string): string
 
 export function registerMediaRoutes(
   app: FastifyInstance,
-  deps: { signer: Signer; adapterFor: AdapterFor; thumbs: ThumbnailService; tickets: TicketService },
+  deps: { config: Config; signer: Signer; adapterFor: AdapterFor; thumbs: ThumbnailService; tickets: TicketService },
 ): void {
   const signedUrl = '/m/:purpose/:exp/:sig/:sid/:id'
 
@@ -54,7 +55,11 @@ export function registerMediaRoutes(
     if (!verified.ok) {
       throw new MediaError(verified.reason === 'expired' ? 410 : 403, verified.reason, verified.reason === 'expired' ? '链接过期了，刷新一下' : '链接对不上')
     }
-    const ticket = typeof req.query.t === 'string' ? deps.tickets.get(req.query.t, decoded.sourceId) : null
+    const ticketId = typeof req.query.t === 'string' ? req.query.t : null
+    const ticket = ticketId ? deps.tickets.get(ticketId, decoded.sourceId) : null
+    if (ticketId && !ticket && decoded.sourceId === 'lulu' && deps.config.lulu && deps.config.lulu.tokenMode !== 'service') {
+      throw new MediaError(401, 'ticket_expired', '链接的登录票据过期了，刷新一下')
+    }
     const adapter = deps.adapterFor(req, decoded.sourceId, ticket?.identity ?? req.identity)
     const item = await adapter.getItem(decoded.itemId)
     return { adapter, item, purpose: decoded.purpose }
@@ -83,6 +88,9 @@ export function registerMediaRoutes(
       }
 
       if (item.kind === 'folder') throw new MediaError(400, 'not_a_file', '这是文件夹')
+      const mime = item.mime.split(';')[0]!.trim().toLowerCase()
+      // Chromium's built-in PDF viewer refuses a sandboxed document.
+      const sandbox: Record<string, string> = mime === 'application/pdf' ? {} : { 'content-security-policy': 'sandbox' }
       const head = req.method === 'HEAD'
       const etag = `"${item.bytes.toString(16)}-${Math.round(item.updatedAt).toString(16)}"`
       const rangeHeader = req.headers.range
@@ -95,7 +103,7 @@ export function registerMediaRoutes(
           return reply
             .code(416)
             .header('content-range', `bytes */${item.bytes}`)
-            .header('content-security-policy', 'sandbox')
+            .headers(sandbox)
             .send({ error: err.code, message: err.message })
         }
         throw err
@@ -106,7 +114,7 @@ export function registerMediaRoutes(
           .code(304)
           .header('etag', etag)
           .header('cache-control', 'private, max-age=300')
-          .header('content-security-policy', 'sandbox')
+          .headers(sandbox)
           .send()
       }
 
@@ -116,16 +124,16 @@ export function registerMediaRoutes(
         'content-type': item.mime,
         etag,
         // A hostile file cannot script the shelf origin; active types additionally download.
-        'content-security-policy': 'sandbox',
+        ...sandbox,
         'content-disposition': contentDisposition(
-          purpose === 'download' || ACTIVE_TYPES.has(item.mime) ? 'attachment' : 'inline',
+          purpose === 'download' || ACTIVE_TYPES.has(mime) ? 'attachment' : 'inline',
           item.name,
         ),
       }
 
       const opened = await adapter.openStream(item.id, range).catch((err) => {
         if (err instanceof MediaError && err.status === 416) {
-          reply.header('content-range', `bytes */${item.bytes}`).header('content-security-policy', 'sandbox')
+          reply.header('content-range', `bytes */${item.bytes}`).headers(sandbox)
         }
         throw err
       })

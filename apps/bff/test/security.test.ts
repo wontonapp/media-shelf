@@ -38,6 +38,32 @@ describe('root item', () => {
   })
 })
 
+describe('dot and parent ids', () => {
+  const ids = ['//', '/.', '/..', '/相册/..']
+
+  it('never deletes or renames the library through a dot segment', async () => {
+    h = await startApp()
+    await mkdir(join(h.root, '相册'))
+    await writeFile(join(h.root, '相册', '里的.txt'), 'x')
+    for (const id of ids) {
+      const deleted = await h.app.inject({ method: 'DELETE', url: `/api/sources/local/items/${id64(id)}` })
+      expect(deleted.statusCode).toBe(400)
+      const renamed = await h.app.inject({ method: 'PATCH', url: `/api/sources/local/items/${id64(id)}`, payload: { name: 'x' } })
+      expect(renamed.statusCode).toBe(400)
+    }
+    expect((await readFile(join(h.root, '相册', '里的.txt'), 'utf8')).length).toBeGreaterThan(0)
+  })
+
+  it('does not answer the library through a dot segment', async () => {
+    h = await startApp()
+    await mkdir(join(h.root, '相册'))
+    for (const id of ids) {
+      const res = await h.app.inject({ url: `/api/sources/local/items/${id64(id)}` })
+      expect(res.statusCode).toBe(400)
+    }
+  })
+})
+
 describe('LOCAL_READONLY', () => {
   it('blocks every write endpoint, not just the buttons', async () => {
     h = await startApp({ LOCAL_READONLY: '1' })
@@ -102,6 +128,18 @@ describe('symlinks', () => {
     const res = await h.app.inject({ method: 'DELETE', url: `/api/sources/local/items/${id64('/file-out.txt')}` })
     expect(res.statusCode).toBe(204)
     expect((await readFile(join(h.outside, 'keep.txt'), 'utf8')).length).toBeGreaterThan(0)
+  })
+
+  it('refuses to rename a link whose target escapes the root', async () => {
+    h = await startApp()
+    await writeFile(join(h.outside, 'far.txt'), 'far')
+    await symlink(join(h.outside, 'far.txt'), join(h.root, 'far-out.txt'))
+    const res = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/sources/local/items/${id64('/far-out.txt')}`,
+      payload: { name: 'far-renamed.txt' },
+    })
+    expect(res.statusCode).toBe(400)
   })
 
   it('renames the link itself', async () => {
@@ -211,6 +249,17 @@ describe('login hardening', () => {
     const res = await h.app.inject({ url: '/loginx' })
     expect(res.statusCode).toBe(302)
   })
+  it('rate limits failed bearer guesses too', async () => {
+    h = await startApp({ AUTH_MODE: 'token', AUTH_TOKEN: 'open-sesame' })
+    let last = 0
+    for (let i = 0; i < 11; i++) {
+      last = (await h.app.inject({ url: '/api/config', headers: { authorization: `Bearer wrong-${i}` } })).statusCode
+    }
+    expect(last).toBe(429)
+    const good = await h.app.inject({ url: '/api/config', headers: { authorization: 'Bearer open-sesame' } })
+    expect(good.statusCode).toBe(429)
+  })
+
   it('rate limits failed logins', async () => {
     h = await startApp({ AUTH_MODE: 'token', AUTH_TOKEN: 'open-sesame' })
     let last: number = 0

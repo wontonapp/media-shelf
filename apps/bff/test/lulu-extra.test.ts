@@ -63,15 +63,17 @@ describe('lulu subtitles', () => {
     expect(fake.requests.at(-1)?.auth).toBe('Bearer service-token')
   })
 
-  it('keeps the token for a same-origin absolute url', async () => {
+  it('requires the same-origin url to be listed on the item', async () => {
     const v = await video()
     const adapter = build()
     const url = `${fake.url}/api/files/${v.item.id}/subtitle/${v.subId}`
+    await expect(adapter.getSubtitle(v.item, url)).rejects.toMatchObject({ status: 400 })
+    v.item.videoMeta = { subtitles: [{ label: '简体中文', lang: 'zh', url }] }
     expect(await adapter.getSubtitle(v.item, url)).toBe(v.subText)
     expect(fake.requests.at(-1)?.auth).toBe('Bearer service-token')
   })
 
-  it('never sends the token to another origin', async () => {
+  it('rejects any cross-origin url even when it is listed', async () => {
     const seen: Array<string | undefined> = []
     const other = createServer((req, res) => {
       seen.push(req.headers.authorization)
@@ -86,9 +88,8 @@ describe('lulu subtitles', () => {
       const v = await video()
       v.item.videoMeta = { subtitles: [{ label: '外部', lang: 'zh', url: `http://127.0.0.1:${port}/sub.srt` }] }
       const adapter = build()
-      const text = await adapter.getSubtitle(v.item, `http://127.0.0.1:${port}/sub.srt`)
-      expect(text).toContain('外部')
-      expect(seen).toEqual([undefined])
+      await expect(adapter.getSubtitle(v.item, `http://127.0.0.1:${port}/sub.srt`)).rejects.toMatchObject({ status: 400 })
+      expect(seen).toEqual([])
     } finally {
       const closed = Promise.withResolvers<void>()
       other.close(closed.resolve)
@@ -104,8 +105,9 @@ describe('lulu subtitles', () => {
 
   it('refuses redirects instead of following them', async () => {
     const v = await video()
-    const adapter = build()
     const url = `${fake.url}/subtitle-redirect/${v.item.id}/${v.subId}`
+    v.item.videoMeta = { subtitles: [{ label: '重定向', lang: 'zh', url }] }
+    const adapter = build()
     await expect(adapter.getSubtitle(v.item, url)).rejects.toMatchObject({ status: 502 })
   })
 })
@@ -184,9 +186,14 @@ describe('user tickets', () => {
     const auth = fake.requests.at(-1)?.auth
     expect(auth).not.toBe('Bearer service-token')
     expect(auth?.startsWith('Bearer ey')).toBe(true)
+
+    const exchanges = fake.requests.filter((r) => r.path === '/api/auth/app-token').length
+    const thumbs = await h.app.inject({ url: page.json<{ items: Array<{ thumbUrl?: string }> }>().items.find((i) => i.thumbUrl)!.thumbUrl! })
+    expect(thumbs.statusCode).toBe(200)
+    expect(fake.requests.filter((r) => r.path === '/api/auth/app-token').length).toBeLessThanOrEqual(exchanges)
   })
 
-  it('still allows a service token when there is no user identity', async () => {
+  it('401s without a ticket in exchange mode even with a service token configured', async () => {
     h = await startApp({
       LULU_URL: fake.url,
       LULU_TOKEN_MODE: 'exchange',
@@ -195,7 +202,9 @@ describe('user tickets', () => {
     const item = [...fake.nodes.values()].find((n) => n.name === 'a-cat.png')!
     const url = h.signer.sign('stream', 'lulu', item.id)
     const media = await h.app.inject({ url })
-    expect(media.statusCode).toBe(200)
-    expect(fake.requests.at(-1)?.auth).toBe('Bearer service-token')
+    expect(media.statusCode).toBe(401)
+
+    const bogus = await h.app.inject({ url: `${url}&t=bogus` })
+    expect(bogus.statusCode).toBe(401)
   })
 })

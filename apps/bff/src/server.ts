@@ -64,7 +64,7 @@ export async function build(config: Config = loadConfig()) {
       .header('cache-control', 'no-store')
       .send(loginPage('', req.query.next ?? '')),
   )
-  registerMediaRoutes(app, { signer, adapterFor, thumbs, tickets })
+  registerMediaRoutes(app, { config, signer, adapterFor, thumbs, tickets })
   registerApiRoutes(app, { config, signer, adapterFor, tickets })
 
   if (existsSync(join(WEB_DIST, 'index.html'))) {

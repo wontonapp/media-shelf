@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto'
+import { createHmac, generateKeyPairSync } from 'node:crypto'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
@@ -20,7 +20,7 @@ afterEach(async () => {
   await h?.close()
 })
 
-function start() {
+function start(over: Record<string, string> = {}) {
   return startApp({
     AUTH_MODE: 'oidc',
     OIDC_ISSUER: 'lulu',
@@ -28,6 +28,7 @@ function start() {
     OIDC_JWKS_URL: `${fake.url}/.well-known/jwks.json`,
     LULU_URL: fake.url,
     LULU_TOKEN_MODE: 'request',
+    ...over,
   })
 }
 
@@ -74,6 +75,17 @@ describe('oidc login', () => {
     h = await start()
     expect((await h.app.inject({ url: '/api/config' })).statusCode).toBe(401)
     expect((await h.app.inject({ url: '/photos' })).statusCode).toBe(200)
+  })
+
+  it('ignores a leftover AUTH_TOKEN and its cookie', async () => {
+    h = await start({ AUTH_TOKEN: 'open-sesame' })
+    const login = await h.app.inject({ method: 'POST', url: '/login', payload: { token: 'open-sesame' } })
+    expect(login.statusCode).toBe(401)
+
+    const signed = createHmac('sha256', h.config.signingSecret).update('session|123').digest('base64url').slice(0, 32)
+    const cookie = `shelf_session=123.${signed}`
+    expect((await h.app.inject({ url: '/api/config', headers: { cookie } })).statusCode).toBe(401)
+    expect((await h.app.inject({ url: '/photos', headers: { cookie } })).statusCode).toBe(200)
   })
 
   it('loads media tags through a ticket, without headers', async () => {
